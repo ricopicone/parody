@@ -1219,7 +1219,7 @@ wheels = [
 
 [[package]]
 name = "parody"
-version = "0.64.4"
+version = "0.64.5"
 source = { editable = "." }
 dependencies = [
     { name = "ipykernel" },
