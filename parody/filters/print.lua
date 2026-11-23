@@ -76,6 +76,76 @@ local function ref_prefix(id)
   return prefix and prefix:lower()
 end
 
+-- Every other key ([@go], [@quadrilateral], [@lec:graphs2]) is a reference
+-- when the book defines a label by that name, and a citation otherwise. Most
+-- targets live in another section, and chapter labels in none (main.tex emits
+-- them), while this filter sees one section at a time — so the build takes a
+-- census of the whole book and names the file in PARODY_LABELS:
+-- {"labels": [...], "bibkeys": [...]}. The section's own labels are added by
+-- the first pass below, so a lone section still resolves what it defines.
+local LABELS, LABELS_CI, BIBKEYS = {}, {}, {}
+
+local function add_label(name)
+  if not name or name == '' then return end
+  LABELS[name] = true
+  local seen = LABELS_CI[name:lower()]
+  -- false: two labels differ only in case, so ignoring case names neither
+  LABELS_CI[name:lower()] = (seen == nil or seen == name) and name or false
+end
+
+do
+  local path = os.getenv('PARODY_LABELS')
+  local f = path and path ~= '' and io.open(path, 'r')
+  if f then
+    local census = pandoc.json.decode(f:read('a'))
+    f:close()
+    for _, name in ipairs(census.labels or {}) do add_label(name) end
+    for _, key in ipairs(census.bibkeys or {}) do BIBKEYS[key] = true end
+  end
+end
+
+-- What print labels, read off the AST: every element's id, plus the h=, hash=
+-- and shortid= headings and exercises are labelled by, [x]{.label} spans and
+-- the front-matter id/hash synthesize_section_heading labels a section with.
+-- Generous on purpose: a name here only matters when a citation uses it, and
+-- a key that is neither label nor bib entry is unresolved whichever way it goes.
+local LABEL_ATTRS = { 'h', 'hash', 'shortid' }
+
+local function document_labels(doc)
+  local names = {}
+  local function take(el)
+    if el.identifier and el.identifier ~= '' then names[#names + 1] = el.identifier end
+    for _, k in ipairs(LABEL_ATTRS) do
+      local v = el.attributes and el.attributes[k]
+      if v and v ~= '' then names[#names + 1] = v end
+    end
+    if el.t == 'Span' and el.classes:includes('label') then
+      names[#names + 1] = pandoc.utils.stringify(el.content)
+    end
+  end
+  local walker = {}
+  for _, t in ipairs({ 'Header', 'Div', 'Span', 'Figure', 'Image', 'Table',
+                       'CodeBlock', 'Code', 'Link' }) do
+    walker[t] = take
+  end
+  doc:walk(walker)
+  for _, k in ipairs({ 'id', 'hash' }) do
+    local v = doc.meta[k]
+    if v then names[#names + 1] = pandoc.utils.stringify(v) end
+  end
+  return names
+end
+
+-- The label a key names: as written, else with its first letter lowered (a
+-- sentence-initial [@Go]), else the one label equal ignoring case — the way
+-- parody-web looks it up.
+local function label_for(key)
+  if LABELS[key] then return key end
+  local lowered = key:sub(1, 1):lower() .. key:sub(2)
+  if LABELS[lowered] then return lowered end
+  return LABELS_CI[key:lower()] or nil
+end
+
 -- `$$…$$ {#eq:foo}` inside an environment. pandoc-crossref never sees it (see
 -- above), so the attribute is printed as literal text, "{#eq:foo}", the
 -- equation has no number, and every reference to it reads "??". Emit what
@@ -2214,6 +2284,62 @@ function Span(el)
   return el
 end
 
+-- What a key in a labelled citation refers to: a typed key ([@eq:x]) by its
+-- prefix, as pandoccrossrefer reads it (pandoc-crossref's {#eq:x} is not an
+-- element id, so no census sees it), any other key through label_for.
+local function ref_target(id)
+  local prefix = ref_prefix(id)
+  if prefix and (CROSSREF_PREFIXES[prefix] or CREF_PREFIXES[prefix]) then
+    return id:sub(1, 1):lower() .. id:sub(2)
+  end
+  return label_for(id)
+end
+
+-- A citation whose keys are labels the book defines (see LABELS): \cref for
+-- each run of them, \autocite for each run of bibliography keys, in the order
+-- written. A phrase before a key ("[Chapter @go]") names the kind already, so
+-- that reference contributes only its number, as on the web.
+local function labelled_citer(el)
+  local pieces, run, run_kind = {}, {}, nil
+  local function flush()
+    if #run == 0 then return end
+    if run_kind == 'cite' then
+      local cite = el:clone()
+      cite.citations = run
+      pieces[#pieces + 1] = citer(cite).text
+    else
+      local names = {}
+      for i, c in ipairs(run) do names[i] = ref_target(c.id) end
+      local cmd = run[1].id:sub(1, 1):match('%u') and '\\Cref{' or '\\cref{'
+      pieces[#pieces + 1] = cmd .. table.concat(names, ',') .. '}'
+    end
+    run, run_kind = {}, nil
+  end
+  for _, c in ipairs(el.citations) do
+    local label = ref_target(c.id)
+    if label and BIBKEYS[c.id] then
+      io.stderr:write('⚠️  [@' .. c.id .. '] is both a bibliography key and a '
+        .. 'cross-reference label; print cites it (the web links the label)\n')
+      label = nil
+    end
+    local prefix = label and inlines_to_latex(c.prefix) or ''
+    local suffix = label and inlines_to_latex(c.suffix) or ''
+    if label and (prefix ~= '' or suffix ~= '') then
+      flush()
+      local ref = prefix ~= '' and (prefix .. '~\\ref{' .. label .. '}')
+        or ((c.id:sub(1, 1):match('%u') and '\\Cref{' or '\\cref{') .. label .. '}')
+      pieces[#pieces + 1] = ref .. suffix
+    else
+      local kind = label and 'ref' or 'cite'
+      if kind ~= run_kind then flush() end
+      run_kind = kind
+      run[#run + 1] = c
+    end
+  end
+  flush()
+  return pandoc.RawInline('latex', table.concat(pieces, ', '))
+end
+
 function Cite(el)
   local prefix = ref_prefix(el.citations[1].id)
   if prefix and CROSSREF_PREFIXES[prefix] then
@@ -2221,6 +2347,10 @@ function Cite(el)
   end
   if prefix and CREF_PREFIXES[prefix] then
     return pandoccrossrefer(el)
+  end
+  if not is_latex() then return el end
+  for _, c in ipairs(el.citations) do
+    if label_for(c.id) then return labelled_citer(el) end
   end
   return citer(el)
 end
@@ -2287,7 +2417,21 @@ local function mark_nested_solutions(el)
   })
 end
 
+-- `PARODY_LABEL_CENSUS=1`: print only the labels this document defines, one
+-- per line (pandoc -t plain). The build's census of the whole book (see
+-- LABELS) runs the filter this way over every section.
+if os.getenv('PARODY_LABEL_CENSUS') == '1' then
+  return { { Pandoc = function(doc)
+    return pandoc.Pandoc({ pandoc.RawBlock('plain',
+      table.concat(document_labels(doc), '\n')) })
+  end } }
+end
+
 return {
+  -- First, so every Cite below knows the section's own labels too.
+  { Pandoc = function(doc)
+    for _, name in ipairs(document_labels(doc)) do add_label(name) end
+  end },
   { Div = mark_nested_solutions },
   { Div = Div },
   { Header = Header },

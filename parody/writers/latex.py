@@ -316,7 +316,74 @@ _PRINT_ENV_KEYS = ("PARODY_PROJECT_DIR", "PARODY_NOTEBOOK_SLUG",
                    "PARODY_SVG_CACHE", "PARODY_CHAPTER_DIR",
                    "PARODY_CLOZE_MODE", "PARODY_FIGURES_BUILD",
                    "PARODY_PYTHON", "PARODY_ANIMATION_NOTE",
-                   "PARODY_SECTION_URL")
+                   "PARODY_SECTION_URL", "PARODY_LABELS")
+
+# A bib entry's key: `@book{Rowell1997,` (or `@book(Rowell1997,`).
+_BIB_KEY_RE = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
+
+
+def bibliography_keys(bib_path):
+    """The entry keys of a .bib file (@string/@preamble/@comment are not entries)."""
+    try:
+        text = Path(bib_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [key for kind, key in _BIB_KEY_RE.findall(text)
+            if kind.lower() not in ("string", "preamble", "comment")]
+
+
+def label_census(project):
+    """Every label the book's print defines, as print.lua reads them off each
+    section (its census mode), plus the chapter labels main.tex emits.
+
+    print.lua converts one section at a time, so on its own it cannot tell that
+    `[@go]` names a chapter or `[@b4]` a section three chapters on; without
+    this they printed as citations, "[go]". Every source a chapter has is read,
+    drafts and edition overlays included: a name only matters when a citation
+    uses it, and one that names nothing printed is unresolved either way.
+    """
+    import pypandoc
+    from concurrent.futures import ThreadPoolExecutor
+
+    labels = set()
+    sources = []
+    for chapter in project.chapters:
+        labels.update(v for v in (chapter.slug, chapter.hash) if v)
+        for slug in chapter.section_slugs:
+            sources += [p for p in [chapter.directory / f"{slug}.md",
+                                    *sorted(chapter.directory.glob(f"{slug}.*.md"))]
+                        if p.is_file()]
+    pandoc = pypandoc.get_pandoc_path()
+    filter_path = Path(__file__).parent.parent / "filters" / "print.lua"
+    env = {**os.environ, "PARODY_LABEL_CENSUS": "1"}
+
+    def census(path):
+        proc = subprocess.run(
+            [pandoc, "-f", PANDOC_FROM, "-t", "plain", "--wrap=none",
+             f"--lua-filter={filter_path}", str(path)],
+            capture_output=True, text=True, env=env)
+        if proc.returncode != 0:
+            print(f"⚠️  label census failed for {path}: {proc.stderr.strip()}")
+            return []
+        return proc.stdout.split()
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        for names in pool.map(census, sources):
+            labels.update(names)
+    return labels
+
+
+def write_label_census(project, into):
+    """Write the census print.lua reads from PARODY_LABELS; returns its path."""
+    import json
+
+    path = Path(into) / "labels.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bibkeys = bibliography_keys(project.bibliography) if project.bibliography else []
+    path.write_text(json.dumps({"labels": sorted(label_census(project)),
+                                "bibkeys": sorted(bibkeys)}, indent=0),
+                    encoding="utf-8")
+    return path
 
 
 @contextmanager
@@ -355,6 +422,9 @@ def print_env(project, project_dir, build_dir, cloze_mode, active_meta):
         online = ((active_meta.get("print") or {}).get("online_url")
                   or (active_meta.get("book") or {}).get("companion_url") or "")
         os.environ["PARODY_SECTION_URL"] = ""
+        # Which bare keys ([@go]) are labels and which are citations: the
+        # whole book's labels and the bibliography's keys (see label_census).
+        os.environ["PARODY_LABELS"] = str(write_label_census(project, build_dir))
         yield str(online).rstrip("/")
     finally:
         for k, v in saved.items():
