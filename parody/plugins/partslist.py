@@ -440,10 +440,30 @@ def _component(subsystem, subsystem_title, node):
     }
 
 
+def _own_components(version_node):
+    """Components of a system that uses none of the HEADINGS subsystems (a
+    development system: container engine, IDE, ...): each of its own entries,
+    in order, titled by its ``kind``. An entry without a ``name`` has only
+    that title, so its kind is not repeated beside it."""
+    components = []
+    for slug, node in version_node.items():
+        if slug in _META_KEYS or not isinstance(node, dict):
+            continue
+        comp = _component(slug, node.get("kind") or capfirst(slug), node)
+        if not comp["name"]:
+            comp["kind"] = ""
+        components.append(comp)
+    return components
+
+
 def _system_components(version_node):
     """Flatten a version's subsystems into a component list. A subsystem that
     carries its own ``name`` (target-computer) is one component; otherwise its
-    children (ui→keypad/display, prototyping→nand…) are the components."""
+    children (ui→keypad/display, prototyping→nand…) are the components. A
+    system with none of these subsystems lists its own entries instead."""
+    if not any(isinstance(version_node.get(slug), dict)
+               for slug, _t, _h in HEADINGS):
+        return _own_components(version_node)
     components = []
     for slug, title, _h in HEADINGS:
         sub = version_node.get(slug)

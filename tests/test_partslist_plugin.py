@@ -235,3 +235,57 @@ def test_parts_are_per_edition(tmp_path):
     ed2 = json.loads((out / "pbook.ed2.json").read_text())
     assert [s["version"] for s in ed1["parts"]] == ["T1", "D1"]
     assert [s["version"] for s in ed2["parts"]] == ["T2", "D2"]
+
+
+DS_PARTS_DB = {
+    "ts": {"T1": {"description": "first target",
+                  "target-computer": {"name": "NI myRIO 1900", "hash": "tc"}}},
+    "ds": {
+        "D1": {
+            "description": "VS Code with a development container",
+            "container-engine": {
+                "kind": "Container engine", "general": True, "hash": "wy",
+                "specific": {"0": {
+                    "name": "Docker Desktop (Windows and macOS)", "hash": "zn",
+                    "suppliers": {"Docker": {"url": "https://www.docker.com/"}},
+                }},
+            },
+            "ide": {
+                "name": "Visual Studio Code (VS Code)", "kind": "IDE",
+                "hash": "id", "description": "A code editor.",
+                "suppliers": {"Microsoft": {"url": "https://code.visualstudio.com/"}},
+            },
+            "variants": {},
+        },
+    },
+}
+
+
+def test_development_system_components_come_from_its_own_subsystems():
+    """A development system has none of the target-system subsystems
+    (target computer, user interface, ...), so its own entries are its
+    components, in order, each titled by its kind."""
+    from parody.plugins.versioning import flatten_versions
+    systems = generate_parts_data(flatten_versions(DS_PARTS_DB),
+                                  ts_version="T1", ds_version="D1")
+    ds = systems[1]
+    assert ds["title"] == "D1 development system"
+    assert [c["subsystem"] for c in ds["components"]] == ["container-engine", "ide"]
+    engine, ide = ds["components"]
+    # an entry with no name of its own is titled by its kind, said once
+    assert engine["name"] == "" and engine["subsystem_title"] == "Container engine"
+    assert engine["kind"] == ""
+    assert engine["choices"][0]["name"] == "Docker Desktop (Windows and macOS)"
+    assert engine["choices"][0]["suppliers"] == [
+        {"name": "Docker", "url": "https://www.docker.com/"}]
+    # a named entry keeps its name and kind
+    assert ide["name"] == "Visual Studio Code (VS Code)" and ide["kind"] == "IDE"
+    assert ide["suppliers"] == [
+        {"name": "Microsoft", "url": "https://code.visualstudio.com/"}]
+    # the target system is unchanged
+    assert [c["subsystem"] for c in systems[0]["components"]] == ["target-computer"]
+
+
+def test_a_system_with_only_a_description_has_no_components():
+    systems = generate_parts_data(_parts_flat(), ts_version="T1", ds_version="D1")
+    assert systems[1]["components"] == []
