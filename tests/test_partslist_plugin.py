@@ -289,3 +289,26 @@ def test_development_system_components_come_from_its_own_subsystems():
 def test_a_system_with_only_a_description_has_no_components():
     systems = generate_parts_data(_parts_flat(), ts_version="T1", ds_version="D1")
     assert systems[1]["components"] == []
+
+
+def test_web_catalog_subsystem_headings_start_with_a_capital():
+    """The subsystem names are lowercase so they read inside a sentence; as
+    headings they start with a capital, like every other heading."""
+    md = generate_general_catalog(_flat(), ts_version="T1")
+    headings = [l for l in md.splitlines() if l.startswith("### ")]
+    assert headings
+    for h in headings:
+        assert h[4].isupper(), h
+
+
+def test_development_system_blurb_names_a_dict_ide_and_no_vm():
+    """D1's IDE is an entry of its own (a dict with a name), and D1 runs a
+    container, so the blurb names the IDE and says nothing of a VM."""
+    from parody.plugins.versioning import flatten_versions
+    flat = flatten_versions(DS_PARTS_DB)
+    md = generate_general_catalog(flat, ds_version="D1")
+    tex = generate_general_catalog_tex(flat, "D1")
+    for out in (md, tex):
+        assert "{'name'" not in out
+        assert "virtual machine" not in out.lower()
+        assert "Visual Studio Code (VS Code)" in out

@@ -48,6 +48,15 @@ def capfirst(s):
     return s[:1].upper() + s[1:]
 
 
+def _ide_name(node):
+    """A development system's IDE: a plain string (an old versions.yaml) or an
+    entry of its own with a name."""
+    ide = node.get("ide")
+    if isinstance(ide, dict):
+        return ide.get("name") or "the IDE"
+    return ide or "the IDE"
+
+
 def _emulation(v):
     if isinstance(v, dict) and v.get("emulation") == "yes":
         return ('<div class="tooltip"><div data-md-tooltip="has software '
@@ -132,6 +141,7 @@ def _ts_general(flat, ts_version):
         hv = node.get(slug)
         if hv is None:
             continue
+        name = capfirst(name)
         if isinstance(hv, str):
             out.append(f'\n### {name} {{#{slug} .ts .{k1} h="{h}"}}\n\n{hv}.\n\n')
             continue
@@ -161,15 +171,13 @@ def _ds_general(flat, ds_version):
     if not isinstance(node, dict):
         return ""
     k1 = ds_version
-    ide = node.get("ide", "the IDE")
     return (
         f"\n## General {k1} development system "
         f'{{#general-development-system-{k1} .ds .{k1} h="2b"}}\n\n'
         f"This section includes a definition of the general {k1} development "
-        f"system. For specific hardware instances, see "
+        f"system. For specific software instances, see "
         f"[Specific {k1} development systems](#specific-development-systems-{k1}). "
-        f"We define the general {k1} development system as follows. It consists "
-        f"of a development computer, a virtual machine (VM), and {ide}.\n")
+        f"Its integrated development environment is {_ide_name(node)}.\n")
 
 
 def generate_general_catalog(flat, ts_version=None, ds_version=None):
@@ -322,15 +330,13 @@ def _ds_general_tex(flat, version):
     if not isinstance(node, dict):
         return ""
     v = version
-    ide = node.get("ide", "the IDE")
     return (
         f"\\section{{General {v} development system}}"
         f"\\label{{general-development-system-{v}}}\\label{{dm}}\n"
         "\\myindex[start]{Development system!general}\n"
         f"This section includes a definition of the general {v} development "
-        f"system. For specific hardware instances, see \\cref{{uh}}. "
-        f"We define the general {v} development system as follows. It consists "
-        f"of a development computer, a virtual machine hypervisor, and {ide}.\n"
+        f"system. For specific software instances, see \\cref{{uh}}. "
+        f"Its integrated development environment is {_ide_name(node)}.\n"
         "\\myindex[stop]{Development system!general}\n")
 
 
