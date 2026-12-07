@@ -116,6 +116,19 @@
           "version": {"type": "string"},
           "title": {"type": "string"},
           "description": {"type": "string"},
+          "configurations": {
+            "description": "The specific systems built on this one (T1a on T1, D1a on D1), in versions.yaml order. A component or device choice lists, in its own `configurations`, the ones that use it.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {"type": "string"},
+                "description": {"type": "string"},
+                "setup": {"type": "string"},
+                "release": {"type": "string"}
+              }
+            }
+          },
           "components": {
             "type": "array",
             "items": {
@@ -130,7 +143,8 @@
                 "quantity": {"type": "string"},
                 "specs": {"type": "array"},
                 "suppliers": {"type": "array"},
-                "choices": {"type": "array"}
+                "choices": {"type": "array"},
+                "configurations": {"type": "array", "items": {"type": "string"}}
               }
             }
           }

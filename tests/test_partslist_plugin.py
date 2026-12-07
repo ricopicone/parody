@@ -312,3 +312,79 @@ def test_development_system_blurb_names_a_dict_ide_and_no_vm():
         assert "{'name'" not in out
         assert "virtual machine" not in out.lower()
         assert "Visual Studio Code (VS Code)" in out
+
+
+# --- specific systems (T1a on T1, D1a on D1) --------------------------------
+
+
+
+
+def _config_db():
+    import copy
+    db = copy.deepcopy(PARTS_DB)
+    db["ts"]["T1"]["ui"]["keypad"]["specific"]["1"] = {
+        "name": "Old keypad", "hash": "ok"}
+    db["ts-specific"] = {
+        "T1a": {
+            "description": "A T1 system with a Grayhill keypad.",
+            "ts": "T1", "ts-specific": True, "setup": "/t1a-setup",
+            "image": "figures/T1a.jpg",
+            "target-computer": "tc",
+            "ui": {"keypad": "g8"},
+            "prototyping": {"nand": "sn"},
+            "variants": {},
+        },
+        "T2": {"description": "placeholder", "variants": {}},
+    }
+    db["ds"]["D1"]["ide-extensions"] = {
+        "kind": "VS Code extensions", "hash": "ex",
+        "specific": {"0": {"name": "Dev Containers", "hash": "dc"}}}
+    db["ds-specific"] = {
+        "D1a": {
+            "description": "A D1 system with the D1a image.",
+            "ds": "D1", "ts": "T1", "ds-specific": True,
+            "version": "D1a.2", "setup": "/d1a-setup",
+            "url-workspace": "https://github.com/x/y",
+            "ide-extensions": "dc",
+            "variants": {},
+        },
+    }
+    return db
+
+
+def _config_systems():
+    from parody.plugins.versioning import flatten_versions
+    return generate_parts_data(flatten_versions(_config_db()),
+                               ts_version="T1", ds_version="D1")
+
+
+def test_a_system_lists_the_specific_systems_built_on_it():
+    ts, ds = _config_systems()
+    assert ts["configurations"] == [{
+        "version": "T1a", "description": "A T1 system with a Grayhill keypad.",
+        "setup": "/t1a-setup", "release": ""}]
+    # D1a names T1 as its target system too, but it is built on D1 only
+    assert ds["configurations"] == [{
+        "version": "D1a", "description": "A D1 system with the D1a image.",
+        "setup": "/d1a-setup", "release": "D1a.2"}]
+
+
+def test_each_part_names_the_specific_systems_that_use_it():
+    ts, ds = _config_systems()
+    comps = {c["subsystem"]: c for c in ts["components"]}
+    # a subsystem that is itself a part (the target computer)
+    assert comps["target-computer"]["configurations"] == ["T1a"]
+    keypads = {ch["name"]: ch for ch in comps["ui-keypad"]["choices"]}
+    assert keypads["Grayhill 88BB2"]["configurations"] == ["T1a"]
+    assert keypads["Old keypad"]["configurations"] == []
+    assert comps["ui-keypad"]["configurations"] == []
+    assert comps["prototyping-nand"]["choices"][0]["configurations"] == ["T1a"]
+    ext = ds["components"][0]
+    assert ext["choices"][0]["configurations"] == ["D1a"]
+
+
+def test_a_system_with_no_specific_systems_lists_none():
+    systems = generate_parts_data(_parts_flat(), ts_version="T1", ds_version="D1")
+    assert systems[0]["configurations"] == []
+    comps = {c["subsystem"]: c for c in systems[0]["components"]}
+    assert comps["ui-keypad"]["choices"][0]["configurations"] == []

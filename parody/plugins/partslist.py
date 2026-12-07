@@ -485,10 +485,61 @@ def _system_components(version_node):
     return components
 
 
+# keys of a specific system (T1a, D1a) that describe it rather than name a part
+_CONFIG_META = {"description", "image", "ts", "ds", "ts-specific",
+                "ds-specific", "version", "setup", "parent", "children",
+                "variants"}
+
+
+def _configurations(flat, track, version):
+    """The specific systems built on a general one (T1a on T1, D1a on D1): the
+    entries whose ``<track>-specific`` flag is set and whose ``<track>`` names
+    the general system, in versions.yaml order. Each comes with the set of
+    part hashes it uses (every string under its subsystem keys)."""
+    out = []
+    for name, node in flat.items():
+        if (not isinstance(node, dict) or not node.get(f"{track}-specific")
+                or node.get(track) != version):
+            continue
+        uses = set()
+
+        def walk(v):
+            if isinstance(v, str):
+                uses.add(v)
+            elif isinstance(v, dict):
+                for vv in v.values():
+                    walk(vv)
+
+        for k, v in node.items():
+            if k not in _CONFIG_META and not k.startswith("url"):
+                walk(v)
+        out.append(({
+            "version": name,
+            "description": node.get("description", ""),
+            "setup": node.get("setup", ""),
+            "release": str(node.get("version", "")),
+        }, uses))
+    return out
+
+
+def _mark_configurations(components, configurations):
+    """Name, on each component and device choice, the specific systems that
+    use it (by its hash)."""
+    def users(h):
+        return [cfg["version"] for cfg, uses in configurations if h and h in uses]
+
+    for comp in components:
+        comp["configurations"] = users(comp.get("hash"))
+        for choice in comp.get("choices", []):
+            choice["configurations"] = users(choice.get("hash"))
+    return components
+
+
 def generate_parts_data(flat, ts_version=None, ds_version=None):
     """Structured systems catalog for the active versions: a list of systems
     (the active ts target system, the active ds development system), each with
-    its components and their device choices + suppliers."""
+    its components and their device choices + suppliers, and the specific
+    systems built on it (T1a, D1a), which every part names if it uses it."""
     systems = []
     for track, version, kind in (("ts", ts_version, "target"),
                                  ("ds", ds_version, "development")):
@@ -497,12 +548,15 @@ def generate_parts_data(flat, ts_version=None, ds_version=None):
         node = flat.get(version)
         if not isinstance(node, dict):
             continue
+        configurations = _configurations(flat, track, version)
         systems.append({
             "track": track,
             "version": version,
             "title": f"{version} {kind} system",
             "description": node.get("description", ""),
-            "components": _system_components(node),
+            "configurations": [cfg for cfg, _uses in configurations],
+            "components": _mark_configurations(_system_components(node),
+                                               configurations),
         })
     return systems
 
