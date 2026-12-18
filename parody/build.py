@@ -479,6 +479,12 @@ def build_project(project_dir, output_path, convert_jupytext=True,
                 "default": d.default}
             for n, d in project.variants.items()}
 
+    if project.variants:
+        from .variantcheck import check_project_variants
+
+        for problem in check_project_variants(project.directory):
+            print(f"warning: {problem}")
+
     requested_code_files = set()
 
     for chapter in project.chapters:

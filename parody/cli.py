@@ -294,7 +294,31 @@ def cmd_publish(args):
     return 0
 
 
+def cmd_check_variants(args):
+    from .config import ProjectLayoutError
+    from .variantcheck import check_project_variants
+
+    if not args.artifact:
+        print("error: provide a project directory with --variants",
+              file=sys.stderr)
+        return 2
+    try:
+        problems = check_project_variants(args.artifact)
+    except (ProjectLayoutError, OSError) as e:
+        print(f"✗ {e}")
+        return 2
+    for problem in problems:
+        print(f"✗ {problem}")
+    if problems:
+        return 1
+    print("✓ variants: no problems found")
+    return 0
+
+
 def cmd_check(args):
+    if args.variants:
+        return cmd_check_variants(args)
+
     if args.toolchain:
         from .toolchain import (PANDOC_CROSSREF_VERSION, PANDOC_VERSION,
                                 check_pandoc, check_pandoc_crossref)
@@ -577,6 +601,9 @@ def main(argv=None):
 
     p_check = sub.add_parser("check", help="validate an artifact against the schema")
     p_check.add_argument("artifact", nargs="?", help="artifact JSON path")
+    p_check.add_argument("--variants", action="store_true",
+                         help="check a project's sources for variant markup "
+                              "mistakes (the positional is the project dir)")
     p_check.add_argument("--toolchain", action="store_true",
                          help="check local toolchain versions against the pins")
     p_check.set_defaults(func=cmd_check)
