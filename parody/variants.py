@@ -107,11 +107,18 @@ def variant_classes(dimensions):
             for n, d in dimensions.items() for o in d.options}
 
 
-# Classes whose filter.lua handler rebuilds the div with a fixed class list, so
-# an extra class on the same div is dropped without notice.
+# Classes whose filter.lua handler rebuilds the div (or replaces it, or the
+# solution extractor unwraps it) with a fixed class list, so a variant class on
+# the same div is dropped without notice. tests/test_variants_artifact.py scans
+# filter.lua's Div dispatch so this list cannot drift from it.
+#
+# Deliberately not here: "solutions-only" (returned unchanged in a solutions
+# build, dropped whole otherwise) and "tabset" (copies its extra classes to the
+# wrapper; its "tab" children copy theirs too).
 ENVIRONMENT_CLASSES = ("infobox", "definition", "comment", "theorem", "lemma",
                        "corollary", "proposition", "exercise", "example",
-                       "tabset", "subfigures", "subtables")
+                       "subfigures", "subtables", "cloze", "blank",
+                       "editable-table", "exercise-solution")
 
 
 def environment_with_variant_class(md_text, classes):

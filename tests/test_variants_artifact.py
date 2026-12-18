@@ -113,3 +113,36 @@ def test_heading_anchor_title_uses_default_option(tmp_path):
 def test_schema_accepts_variants(tmp_path):
     _, out = build(tmp_path, [BLOCKS, "Plain."])
     assert main(["check", str(out)]) == 0
+
+
+# --- the environment list tracks filter.lua ---------------------------------
+
+# Div classes the filter dispatches on that keep an added class, so they are
+# not environments in the sense of the build error.
+KEEPS_EXTRA_CLASSES = {
+    "solutions-only",  # returned unchanged in a solutions build, dropped whole otherwise
+    "tabset",          # copies its extra classes onto the wrapper ("tab" children too)
+}
+
+
+def test_environment_classes_track_filter_div_dispatch():
+    import re
+    from pathlib import Path
+
+    from parody.variants import ENVIRONMENT_CLASSES
+
+    lua = (Path(__file__).parent.parent / "parody" / "filters"
+           / "filter.lua").read_text()
+    start = lua.index("function Div(el)")
+    body = lua[start:lua.index("\nfunction ", start + 1)]
+    dispatched = set(re.findall(r'el\.classes:includes\("([\w-]+)"\)', body))
+    assert dispatched, "found no classes in filter.lua's Div dispatch"
+    assert dispatched - KEEPS_EXTRA_CLASSES == set(ENVIRONMENT_CLASSES)
+
+
+@pytest.mark.parametrize("cls", ["cloze", "blank", "editable-table",
+                                 "exercise-solution"])
+def test_newly_listed_classes_are_errors(cls):
+    md = f"::: {{.{cls} .analysis-python}}\nx\n:::\n"
+    found = environment_with_variant_class(md, ["analysis-python"])
+    assert [n for n, _ in found] == [1]
