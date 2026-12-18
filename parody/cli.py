@@ -96,11 +96,26 @@ def cmd_watch(args):
     return 0
 
 
+def _chosen_variants(project, args):
+    """--variant choices as {dimension: option}; False (after printing) if bad."""
+    from .config import ProjectLayoutError
+    from .variants import select_variants
+
+    try:
+        return select_variants(project.variants, getattr(args, "variant", None))
+    except ProjectLayoutError as e:
+        print(f"✗ {e}")
+        return False
+
+
 def cmd_pdf(args):
     from .config import load_project
     from .writers.latex import build_pdf
 
     project = load_project(args.project_dir)
+    variants = _chosen_variants(project, args)
+    if variants is False:
+        return 1
     ed = None
     if getattr(args, "edition", None):
         ed = next((e for e in project.editions if e["id"] == args.edition), None)
@@ -125,6 +140,7 @@ def cmd_pdf(args):
         profile_dir=args.profile,
         cloze_mode=args.clozes,
         edition=ed,
+        variants=variants,
     )
     return 0
 
@@ -256,8 +272,12 @@ def cmd_twin(args):
 
 
 def cmd_publish(args):
+    from .config import load_project
     from .publish import publish
 
+    variants = _chosen_variants(load_project(args.project_dir), args)
+    if variants is False:
+        return 1
     written = publish(
         args.project_dir, args.output,
         convert_jupytext=not args.no_execute,
@@ -267,6 +287,7 @@ def cmd_publish(args):
         profile_dir=args.profile,
         skip_pdf=args.skip_pdf,
         pdf_only=args.pdf_only,
+        variants=variants,
     )
     print(f"Published {len(written)} file(s): "
           f"{', '.join(p.name for p in written)}")
@@ -478,6 +499,10 @@ def main(argv=None):
                             "book-private profiles, e.g. MIT Press, live in content repos)")
     p_pdf.add_argument("--no-execute", action="store_true",
                        help="skip jupytext execution before the PDF build")
+    p_pdf.add_argument("--variant", action="append", metavar="DIMENSION=OPTION",
+                     help="the option of a reader-selectable dimension the "
+                          "print keeps (repeatable); default: each dimension's "
+                          "default")
     p_pdf.set_defaults(func=cmd_pdf)
 
     p_pub = sub.add_parser(
@@ -502,6 +527,10 @@ def main(argv=None):
                             "the artifact")
     p_pub.add_argument("--pdf-only", action="store_true",
                        help="build only the PDF + sidecar; write no artifact")
+    p_pub.add_argument("--variant", action="append", metavar="DIMENSION=OPTION",
+                     help="the option of a reader-selectable dimension the "
+                          "print keeps (repeatable); default: each dimension's "
+                          "default")
     p_pub.set_defaults(func=cmd_publish)
 
     p_fig = sub.add_parser(

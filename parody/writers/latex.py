@@ -316,7 +316,8 @@ _PRINT_ENV_KEYS = ("PARODY_PROJECT_DIR", "PARODY_NOTEBOOK_SLUG",
                    "PARODY_SVG_CACHE", "PARODY_CHAPTER_DIR",
                    "PARODY_CLOZE_MODE", "PARODY_FIGURES_BUILD",
                    "PARODY_PYTHON", "PARODY_ANIMATION_NOTE",
-                   "PARODY_SECTION_URL", "PARODY_LABELS")
+                   "PARODY_SECTION_URL", "PARODY_LABELS",
+                   "PARODY_VARIANT_KEEP", "PARODY_VARIANT_DROP")
 
 # A bib entry's key: `@book{Rowell1997,` (or `@book(Rowell1997,`).
 _BIB_KEY_RE = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
@@ -386,13 +387,29 @@ def write_label_census(project, into):
     return path
 
 
+def variant_env(project, variants=None):
+    """(keep, drop): space-separated option classes for print.lua."""
+    from ..variants import select_variants
+
+    dims = project.variants
+    chosen = select_variants(dims, [f"{n}={o}" for n, o in (variants or {}).items()])
+    keep = [d.option_class(chosen[n]) for n, d in dims.items()]
+    drop = [d.option_class(o) for n, d in dims.items()
+            for o in d.options if o != chosen[n]]
+    return " ".join(keep), " ".join(drop)
+
+
 @contextmanager
-def print_env(project, project_dir, build_dir, cloze_mode, active_meta):
+def print_env(project, project_dir, build_dir, cloze_mode, active_meta,
+              variants=None):
     """The environment print.lua reads while sections convert; restored after.
 
     Yields the book's online base URL ("" when none), for PARODY_SECTION_URL.
     Shared by build_pdf and the twin build, so a translated page converts
     exactly as its English page did.
+
+    ``variants`` ({dimension: option}; None = every default) picks the one
+    option of each reader-selectable dimension the print keeps.
     """
     saved = {k: os.environ.get(k) for k in _PRINT_ENV_KEYS}
     try:
@@ -425,6 +442,10 @@ def print_env(project, project_dir, build_dir, cloze_mode, active_meta):
         # Which bare keys ([@go]) are labels and which are citations: the
         # whole book's labels and the bibliography's keys (see label_census).
         os.environ["PARODY_LABELS"] = str(write_label_census(project, build_dir))
+        # Which variant classes print.lua keeps and which it drops ("" = none).
+        keep, drop = variant_env(project, variants)
+        os.environ["PARODY_VARIANT_KEEP"] = keep
+        os.environ["PARODY_VARIANT_DROP"] = drop
         yield str(online).rstrip("/")
     finally:
         for k, v in saved.items():
@@ -617,10 +638,20 @@ def drop_duplicate_labels(tex_paths, reserved=()):
     return dupes
 
 
+def _chosen_variants(project, variants):
+    """The option chosen per dimension, or None for a book without variants."""
+    if not project.variants:
+        return None
+    from ..variants import select_variants
+    return select_variants(project.variants,
+                           [f"{n}={o}" for n, o in (variants or {}).items()])
+
+
 def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
               profile_dir=None, keep_build=False, build_dir=None,
               cloze_mode=None, pagemap=True, edition=None,
-              section_hook=None, extra_support=(), extra_flags=(), section_prefix=None):
+              section_hook=None, extra_support=(), extra_flags=(), section_prefix=None,
+              variants=None):
     """Build the print PDF. Returns the path to the produced PDF.
 
     ``section_hook``, ``extra_support`` (files copied into the build dir),
@@ -630,6 +661,8 @@ def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
 
     section: "chapter-slug/section-slug" builds just that section
     (meta-book's `make section h=...` equivalent).
+
+    variants: {dimension: option} the print keeps; None means each default.
     """
     # Resolve before anything derives paths: section_to_latex runs pandoc
     # with cwd at the section dir, where relative paths no longer resolve.
@@ -689,7 +722,8 @@ def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
     # so hand it the project/chapter context (print_env, restored after).
     # Entered by hand and left in the finally below, to keep the long loop
     # at its indentation.
-    _env = print_env(project, project_dir, build_dir, cloze_mode, active_meta)
+    _env = print_env(project, project_dir, build_dir, cloze_mode, active_meta,
+                     variants=variants)
     _online = _env.__enter__()
     chapters_tex = []
     pagemap_order = []  # section keys in book order, for build_ranges
@@ -950,7 +984,8 @@ def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
                       f"{', '.join(missing[:5])}"
                       f"{'…' if len(missing) > 5 else ''}")
             side = write_sidecar(output_pdf, ranges, cloze_mode=cloze_mode,
-                                 solutions=solutions)
+                                 solutions=solutions,
+                                 variants=_chosen_variants(project, variants))
             print(f"  pagemap: {len(ranges)} section ranges → {side.name}")
     if not keep_build:
         pass  # build dir kept for incremental latexmk runs; it is gitignored

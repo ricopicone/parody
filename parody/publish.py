@@ -10,13 +10,14 @@ from pathlib import Path
 
 from .build import build_project
 from .config import load_project
+from .variants import select_variants
 from .writers.latex import build_pdf
 from .writers.pagemap import sidecar_path
 
 
 def publish(project_dir, output_dir, convert_jupytext=True, media_root=None,
             online_only=False, cloze_mode=None, profile_dir=None,
-            skip_pdf=False, pdf_only=False):
+            skip_pdf=False, pdf_only=False, variants=None):
     """Build print + web for every edition (or once, for a single-edition book).
 
     Returns every path written, PDFs and artifacts alike.
@@ -32,11 +33,18 @@ def publish(project_dir, output_dir, convert_jupytext=True, media_root=None,
     output_dir.mkdir(parents=True, exist_ok=True)
     project = load_project(project_dir)
 
+    # Each non-default choice names the PDF (and its build dir): the default
+    # print keeps its plain name, so a book without variants is unchanged.
+    chosen = select_variants(project.variants,
+                             [f"{n}={o}" for n, o in (variants or {}).items()])
+    vsuffix = "".join(f".{n}-{o}" for n, o in chosen.items()
+                      if o != project.variants[n].default)
+
     editions = project.editions or [None]
     written = []
     for edition in editions:
         suffix = f".{edition['id']}" if edition else ""
-        pdf_out = output_dir / f"{project.slug}{suffix}.pdf"
+        pdf_out = output_dir / f"{project.slug}{suffix}{vsuffix}.pdf"
         sidecar = sidecar_path(pdf_out)
 
         if not skip_pdf:
@@ -46,7 +54,8 @@ def publish(project_dir, output_dir, convert_jupytext=True, media_root=None,
                 profile_dir=profile_dir,
                 cloze_mode=cloze_mode,
                 edition=edition,
-                build_dir=project_dir / "build" / f"print{suffix}",
+                build_dir=project_dir / "build" / f"print{suffix}{vsuffix}",
+                variants=variants,
             )
             if produced is None:
                 print(f"⚠️  no PDF produced for {project.slug}{suffix} "

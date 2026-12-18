@@ -180,7 +180,8 @@ def sidecar_path(pdf_path):
     return Path(pdf_path).with_suffix(".pages.json")
 
 
-def write_sidecar(pdf_path, ranges, cloze_mode="blank", solutions=False):
+def write_sidecar(pdf_path, ranges, cloze_mode="blank", solutions=False,
+                  variants=None):
     """Write the page-map sidecar beside the PDF. Returns its path."""
     pdf_path = Path(pdf_path)
     path = sidecar_path(pdf_path)
@@ -193,5 +194,7 @@ def write_sidecar(pdf_path, ranges, cloze_mode="blank", solutions=False):
         "solutions": bool(solutions),
         "sections": ranges,
     }
+    if variants:
+        payload["variants"] = dict(variants)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path

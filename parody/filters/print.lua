@@ -2417,6 +2417,45 @@ local function mark_nested_solutions(el)
   })
 end
 
+-- Variants: the print keeps one option of each reader-selectable dimension
+-- (parody.yaml `variants:`). PARODY_VARIANT_KEEP / PARODY_VARIANT_DROP list the
+-- classes (`analysis-python`, ...) of the selected options and of the others.
+-- This is a first pass, before any label is read or crossref sees the section:
+-- pandoc-crossref runs after this filter and parody drops duplicate labels, so
+-- the unselected option has to be gone here, not hidden in TeX.
+local function class_set(var)
+  local set, any = {}, false
+  for name in (os.getenv(var) or ''):gmatch('%S+') do set[name] = true; any = true end
+  return set, any
+end
+local VARIANT_KEEP, _ = class_set('PARODY_VARIANT_KEEP')
+local VARIANT_DROP, HAS_VARIANTS = class_set('PARODY_VARIANT_DROP')
+
+local function variant_pass(el)
+  local keeps = {}
+  for _, c in ipairs(el.classes) do
+    if VARIANT_DROP[c] then return {} end
+    if VARIANT_KEEP[c] then keeps[#keeps + 1] = c end
+  end
+  if #keeps == 0 then return nil end
+  local only_variant_classes = true
+  for _, c in ipairs(el.classes) do
+    if not VARIANT_KEEP[c] then only_variant_classes = false end
+  end
+  local plain = el.identifier == '' and #el.attributes == 0
+  if only_variant_classes and plain then return el.content end
+  local rest = {}
+  for _, c in ipairs(el.classes) do
+    if not VARIANT_KEEP[c] then rest[#rest + 1] = c end
+  end
+  el.classes = rest
+  return el
+end
+
+local function variants_first_pass()
+  return { Div = variant_pass, Span = variant_pass }
+end
+
 -- `PARODY_LABEL_CENSUS=1`: print only the labels this document defines, one
 -- per line (pandoc -t plain). The build's census of the whole book (see
 -- LABELS) runs the filter this way over every section.
@@ -2427,7 +2466,7 @@ if os.getenv('PARODY_LABEL_CENSUS') == '1' then
   end } }
 end
 
-return {
+local passes = {
   -- First, so every Cite below knows the section's own labels too.
   { Pandoc = function(doc)
     for _, name in ipairs(document_labels(doc)) do add_label(name) end
@@ -2457,3 +2496,5 @@ return {
   { Image = Image },
   { Table = Table },
 }
+if HAS_VARIANTS then table.insert(passes, 1, variants_first_pass()) end
+return passes
