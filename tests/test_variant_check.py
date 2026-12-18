@@ -127,6 +127,127 @@ def test_commented_out_variant_ignored():
     assert check(text) == []
 
 
+# --- fix wave ----------------------------------------------------------------
+
+def test_fence_after_text_line_needs_blank_line():
+    text = "Some text\n::: {.analysis-matlab}\nM\n:::\n"
+    assert check(text) == [(2, "variant fence needs a blank line before it")]
+
+
+def test_fence_after_blank_line_ok():
+    assert check("Some text\n\n::: {.analysis-matlab}\nM\n:::\n") == []
+
+
+def test_fence_directly_inside_another_fence_ok():
+    text = "::: {.infobox}\n::: {.analysis-matlab}\nM\n:::\n:::\n"
+    assert check(text) == []
+
+
+def test_fence_nesting_is_a_div_in_pandoc():
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+    if not shutil.which("pandoc"):
+        pytest.skip("pandoc missing")
+    src = "::: {.infobox}\n::: {.analysis-matlab}\nM\n:::\n:::\n"
+    ast = json.loads(subprocess.run(
+        ["pandoc", "-f", "markdown", "-t", "json"], input=src, text=True,
+        capture_output=True, check=True).stdout)
+    inner = ast["blocks"][0]["c"][1][0]
+    assert inner["t"] == "Div" and "analysis-matlab" in inner["c"][0][1]
+
+
+NUM = "numbered item without an id inside .analysis-python block; give it an id"
+
+
+def only_python(body):
+    return ("::: {.analysis-python}\n" + body + ":::\n")
+
+
+def test_example_id_in_one_option_only_is_flagged():
+    text = ("::: {.analysis-matlab}\n::: {#exa:a .example}\nx\n:::\n:::\n\n"
+            "::: {.analysis-python}\ny\n:::\n")
+    assert [m for _, m in check(text)] == [
+        "numbered items differ between options: matlab [exa:a] vs python []"]
+
+
+def test_definition_and_theorem_ids_count():
+    for prefix in ("def", "thm", "lem", "cor", "prp", "exe", "cmt"):
+        text = (f"::: {{.analysis-matlab}}\n::: {{#{prefix}:a}}\nx\n:::\n:::\n\n"
+                "::: {.analysis-python}\ny\n:::\n")
+        assert "numbered items differ" in messages(text)[0], prefix
+
+
+def test_idless_figure_flagged():
+    assert check(only_python("![cap](a.png)\n")) == [(2, NUM)]
+
+
+def test_idless_figure_with_other_attrs_flagged():
+    assert check(only_python("![cap](a.png){width=50%}\n")) == [(2, NUM)]
+
+
+def test_figure_with_id_or_without_caption_ok():
+    assert NUM not in messages(only_python("![cap](a.png){#fig:a}\n"))
+    assert check(only_python("![](a.png)\n")) == []
+
+
+def test_idless_table_caption_flagged():
+    body = "| a | b |\n|---|---|\n| 1 | 2 |\n\nTable: Caption\n"
+    assert check(only_python(body)) == [(6, NUM)]
+    body = "| a | b |\n|---|---|\n| 1 | 2 |\n\n: Caption\n"
+    assert check(only_python(body)) == [(6, NUM)]
+    body = "| a | b |\n|---|---|\n| 1 | 2 |\n\n: Caption {#tbl:a}\n"
+    assert NUM not in messages(only_python(body))
+
+
+def test_idless_numbered_box_flagged():
+    assert check(only_python("::: {.example}\nx\n:::\n")) == [(2, NUM)]
+    assert check(only_python("::: {.example #exa:a}\nx\n:::\n")) == [
+        (1, "numbered items differ between options: "
+            "matlab [] vs python [exa:a]")]
+    assert check(only_python("::: {.infobox}\nx\n:::\n")) == []
+
+
+def test_idless_figure_outside_blocks_ok():
+    assert check("![cap](a.png)\n") == []
+
+
+INLINE = "variant class .analysis-python on %s; use a span or a fenced div"
+
+
+def test_variant_class_on_inline_code():
+    assert check("Use `ct.tf()`{.python .analysis-python} here.\n") == [
+        (1, INLINE % "inline code")]
+
+
+def test_variant_class_on_image_link_heading():
+    assert check("![c](a.png){.analysis-python}\n") == [(1, INLINE % "an image")]
+    assert check("[x](http://a){.analysis-python}\n") == [(1, INLINE % "a link")]
+    assert check("## Setup {#ps .analysis-python}\n") == [
+        (1, INLINE % "a heading")]
+
+
+def test_span_containing_code_is_fine():
+    assert check("A [`x`{.python}]{.analysis-python} b.\n") == []
+    assert check("A [see `x` and [y](http://a)]{.analysis-python} b.\n") == []
+    assert check("Use `x`{.python} and [a]{.analysis-matlab}.\n") == []
+
+
+def test_unknown_option_on_nested_bracket_span():
+    assert check("[see [qy]{.hashref}]{.analysis-pyton}\n") == [
+        (1, "unknown option .analysis-pyton (options: matlab, python)")]
+
+
+def test_hash_line_in_display_math_is_not_a_heading():
+    text = "::: {.analysis-python}\n$$\n# x\n= 1\n$$\n:::\n"
+    assert check(text) == []
+    text = "::: {.analysis-python}\n$$ a $$\n\n## H\n:::\n"
+    assert [m for _, m in check(text)] == [
+        "heading inside .analysis-python block; headings stay outside"]
+
+
 # --- project and CLI ---------------------------------------------------------
 
 BAD = "::: {.analysis-python}\n## Oops\n:::\n"

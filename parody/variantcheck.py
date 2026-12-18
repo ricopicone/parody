@@ -10,10 +10,24 @@ from pathlib import Path
 
 from .variants import environment_with_variant_class, variant_classes
 
-_NUMBERED = ("fig", "tbl", "eq", "lst", "al", "alg")
+# Id prefixes of numbered items: pandoc-crossref's own (fig, tbl, eq, lst) and
+# the environments print.lua's CREF_PREFIXES lists (def, thm, exa, ...), plus
+# the listing/algorithm ones this check always knew (al, alg) and comments.
+_NUMBERED = ("fig", "tbl", "eq", "lst", "al", "alg", "def", "thm", "lem",
+             "cor", "prp", "exa", "exe", "sub", "cmt")
+# Environments that get a number; without an id they shift later numbers.
+_NUMBERED_ENVIRONMENTS = ("definition", "theorem", "lemma", "corollary",
+                          "proposition", "example", "exercise")
 _CODE_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)+?\1")
-_SPAN = re.compile(r"\[[^\[\]]*\]\{([^}]*)\}")
+# "]{attrs}": a span's attribute block, however the text inside nests brackets.
+_SPAN = re.compile(r"\]\{([^}]*)\}")
+_CODE_ATTR = re.compile(r"(`+)(?:(?!\1).)+?\1\{([^}]*)\}")
+_LINK_ATTR = re.compile(r"\]\([^()]*\)\{([^}]*)\}")
+_FIGURE = re.compile(r"^\s*!\[([^\]]+)\]\([^)]*\)(\{[^}]*\})?")
+_TABLE_CAPTION = re.compile(r"^(?:Table:|:)\s+\S")
+_FENCE_LINE = re.compile(r"^\s*:{3,}")
+_HEADING_ATTR = re.compile(r"\{([^{}]*)\}\s*$")
 _ATTR_BLOCK = re.compile(r"\{([^{}]*)\}")
 _CLASS_TOKEN = re.compile(r"(?<![-\w])\.([A-Za-z][\w-]*)")
 _ID = re.compile(r"(?<![-\w])#((?:%s):[\w:.-]+)" % "|".join(_NUMBERED))
@@ -29,6 +43,34 @@ def _unknown_option(token, dimensions):
                 and token[len(prefix):] not in dim.options:
             return dim
     return None
+
+
+def _id_less_numbered(kinds, lines, j, open_i):
+    """True when line ``j`` writes a numbered item that carries no id."""
+    from .writers.artifact import _fence_has_class, _FENCE_OPEN
+
+    kind, text = kinds[j]
+    if kind != "text":
+        return False
+    if j > open_i:
+        m = _FENCE_OPEN.match(text.strip())
+        if m:
+            attrs = m.group(2)
+            return (any(_fence_has_class(attrs, e)
+                        for e in _NUMBERED_ENVIRONMENTS)
+                    and not re.search(r"(?<![-\w])#[\w]", attrs))
+    m = _FIGURE.match(text)
+    if m:
+        return not (m.group(2) and re.search(r"(?<![-\w])#[\w]", m.group(2)))
+    if _TABLE_CAPTION.match(text):
+        k = j - 1
+        while k >= 0 and not lines[k].strip():
+            k -= 1
+        table_above = k >= 0 and lines[k].lstrip()[:1] in ("|", "+") \
+            or text.startswith("Table:")
+        return bool(table_above) and not re.search(
+            r"\{[^}]*(?<![-\w])#[\w][^}]*\}\s*$", text)
+    return False
 
 
 def check_section_variants(md_text, dimensions):
@@ -68,6 +110,30 @@ def check_section_variants(md_text, dimensions):
                 found.add((i + 1, f"unknown option .{token} (options: "
                                   f"{', '.join(dim.options)})"))
 
+    # Lines that start inside a $$ display-math block are math, not Markdown.
+    in_math_at, in_math = [], False
+    for kind, text in kinds:
+        in_math_at.append(in_math)
+        if kind == "text" and text.count("$$") % 2:
+            in_math = not in_math
+
+    def flag_variant_on(i, attrs, what):
+        for token in _CLASS_TOKEN.findall(attrs):
+            if token in classes:
+                found.add((i + 1, f"variant class .{token} on {what}; "
+                                  "use a span or a fenced div"))
+
+    def opening_bracket_is_image(plain, close):
+        depth = 0
+        for k in range(close, -1, -1):
+            if plain[k] == "]":
+                depth += 1
+            elif plain[k] == "[":
+                depth -= 1
+                if depth == 0:
+                    return k > 0 and plain[k - 1] == "!"
+        return False
+
     ids_at = {}  # line index -> numbered-item ids written on that line
     for i, (kind, text) in enumerate(kinds):
         if kind == "open":
@@ -78,9 +144,23 @@ def check_section_variants(md_text, dimensions):
                                       "block; wrap it in a fenced div"))
             ids_at[i] = _ID.findall(text)
         elif kind == "text":
+            for m in _CODE_ATTR.finditer(text):
+                flag_classes(i, m.group(2))
+                flag_variant_on(i, m.group(2), "inline code")
             plain = _INLINE_CODE.sub("", text)
             for m in _SPAN.finditer(plain):
                 flag_classes(i, m.group(1))
+            for m in _LINK_ATTR.finditer(plain):
+                flag_classes(i, m.group(1))
+                what = ("an image"
+                        if opening_bracket_is_image(plain, m.start())
+                        else "a link")
+                flag_variant_on(i, m.group(1), what)
+            if not in_math_at[i] and _HEADING.match(text):
+                h = _HEADING_ATTR.search(plain)
+                if h:
+                    flag_classes(i, h.group(1))
+                    flag_variant_on(i, h.group(1), "a heading")
             for m in _HTML_CLASS.finditer(plain):
                 for token in m.group(2).split():
                     if token in classes:
@@ -103,10 +183,21 @@ def check_section_variants(md_text, dimensions):
             ids = blocks.setdefault(dim, {o: [] for o in dimensions[dim].options})
             for j in range(open_i, close_i + 1):
                 ids[option].extend(ids_at.get(j, []))
+            prev = open_i - 1
+            if (prev >= 0 and kinds[prev][0] == "text"
+                    and lines[prev].strip()
+                    and not _FENCE_LINE.match(lines[prev])):
+                found.add((open_i + 1, "variant fence needs a blank line "
+                                       "before it"))
             for j in range(open_i + 1, close_i):
-                if kinds[j][0] == "text" and _HEADING.match(lines[j]):
+                if (kinds[j][0] == "text" and not in_math_at[j]
+                        and _HEADING.match(lines[j])):
                     found.add((j + 1, f"heading inside .{cls} block; "
                                       "headings stay outside"))
+            for j in range(open_i, close_i + 1):
+                if _id_less_numbered(kinds, lines, j, open_i):
+                    found.add((j + 1, "numbered item without an id inside "
+                                      f".{cls} block; give it an id"))
 
     for dim, per_option in blocks.items():
         lists = list(per_option.values())

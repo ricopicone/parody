@@ -295,7 +295,7 @@ def test_web_catalog_subsystem_headings_start_with_a_capital():
     """The subsystem names are lowercase so they read inside a sentence; as
     headings they start with a capital, like every other heading."""
     md = generate_general_catalog(_flat(), ts_version="T1")
-    headings = [l for l in md.splitlines() if l.startswith("### ")]
+    headings = [ln for ln in md.splitlines() if ln.startswith("### ")]
     assert headings
     for h in headings:
         assert h[4].isupper(), h
