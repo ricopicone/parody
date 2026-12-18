@@ -17,7 +17,7 @@ _NAME = re.compile(r"^[a-z][a-z0-9]*$")
 class Dimension:
     name: str
     label: str
-    options: dict  # option key -> display label
+    options: dict[str, str]  # option key -> display label
     default: str
 
     def option_class(self, option):
@@ -37,7 +37,15 @@ def normalize_variants(raw):
             raise ProjectLayoutError(
                 f"variant dimension name {name!r} must match [a-z][a-z0-9]*")
         spec = spec or {}
-        options = spec.get("options") if isinstance(spec, dict) else None
+        if not isinstance(spec, dict):
+            raise ProjectLayoutError(
+                f"variants.{name} must be a mapping with options")
+        extra = sorted(set(spec) - {"label", "options", "default"}, key=str)
+        if extra:
+            raise ProjectLayoutError(
+                f"variants.{name}: unknown key(s) "
+                f"{', '.join(map(str, extra))} (valid: label, options, default)")
+        options = spec.get("options")
         if not isinstance(options, dict):
             raise ProjectLayoutError(
                 f"variants.{name}.options must be a mapping of option key "
@@ -50,8 +58,12 @@ def normalize_variants(raw):
                 raise ProjectLayoutError(
                     f"variants.{name}: option key {key!r} must match "
                     "[a-z][a-z0-9]*")
+        for key, lab in options.items():
+            if lab is None or not str(lab).strip():
+                raise ProjectLayoutError(
+                    f"variants.{name}: option {key!r} needs a non-empty label")
         default = spec.get("default", next(iter(options)))
-        if default not in options:
+        if not isinstance(default, str) or default not in options:
             raise ProjectLayoutError(
                 f"variants.{name}.default {default!r} is not one of its "
                 f"options: {', '.join(options)}")

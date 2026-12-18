@@ -36,9 +36,13 @@ def test_normalize_label():
     ({"Analysis": {"options": {"a": "A", "b": "B"}}}, "Analysis"),
     ({"analysis": {"options": {"mat-lab": "M", "py": "P"}}}, "mat-lab"),
     ({"analysis": {"options": {"matlab": "MATLAB"}}}, "two"),
-    ({"analysis": {"options": {"a": "A", "b": "B"}, "default": "c"}}, "c"),
+    ({"analysis": {"options": {"a": "A", "b": "B"}, "default": "c"}}, "not one of"),
     ({"analysis": {"options": ["matlab", "python"]}}, "options"),
     (["analysis"], "variants"),
+    ({"analysis": {"options": {"a": "A", "b": "B"}, "default": ["a"]}}, "not one of"),
+    ({"analysis": {"options": {"a": "A", "b": "B"}, "defualt": "a"}}, "defualt"),
+    ({"analysis": {"options": {"a": None, "b": "B"}}}, "non-empty label"),
+    ({"analysis": {"options": {"a": "", "b": "B"}}}, "non-empty label"),
 ])
 def test_normalize_errors(raw, words):
     with pytest.raises(ProjectLayoutError, match=words):
@@ -50,7 +54,7 @@ def test_select():
     assert select_variants(dims, None) == {"analysis": "matlab"}
     assert select_variants(dims, []) == {"analysis": "matlab"}
     assert select_variants(dims, ["analysis=python"]) == {"analysis": "python"}
-    for bad, words in [(["octave=x"], "analysis"),
+    for bad, words in [(["octave=x"], "unknown variant dimension"),
                        (["analysis=octave"], "matlab, python"),
                        (["analysis=python", "analysis=matlab"], "twice"),
                        (["analysis"], "DIMENSION=OPTION")]:
