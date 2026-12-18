@@ -229,6 +229,17 @@ def test_variant_class_on_image_link_heading():
         (1, INLINE % "a heading")]
 
 
+def test_heading_ending_in_variant_span_is_fine():
+    # pandoc reads these as a Header holding Spans, with no heading attributes.
+    assert check("### Tuning with [MATLAB]{.analysis-matlab}"
+                 "[Python]{.analysis-python}\n") == []
+    assert check("## Using [MATLAB]{.analysis-matlab} \n") == []
+    # Attributes after the last span are the heading's own.
+    assert check("## Setup{.analysis-python}\n") == [(1, INLINE % "a heading")]
+    assert check("## [a]{.x} {.analysis-python}\n") == [
+        (1, INLINE % "a heading")]
+
+
 def test_span_containing_code_is_fine():
     assert check("A [`x`{.python}]{.analysis-python} b.\n") == []
     assert check("A [see `x` and [y](http://a)]{.analysis-python} b.\n") == []
