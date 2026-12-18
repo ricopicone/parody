@@ -45,7 +45,7 @@ def _warn(message):
 _ID_DECL_RE = re.compile(r'\{#([\w:.-]+)[^}]*\}')
 
 
-def _warn_duplicate_ids(markdown_content):
+def _warn_duplicate_ids(markdown_content, variants=None):
     """Report ids declared more than once in one section.
 
     A duplicate is silently lossy: anchor extraction keeps the first and skips
@@ -67,16 +67,46 @@ def _warn_duplicate_ids(markdown_content):
     # fences hide inside them (see _mask_html_comments), so a fence pass run on
     # the raw text desynchronises.
     text = _mask_html_comments(markdown_content)
-    text = re.sub(r'^(\s*)(`{3,}|~{3,}).*?^\1?\2.*?$', '',
+    text = re.sub(r'^(\s*)(`{3,}|~{3,}).*?^\1?\2.*?$',
+                  lambda m: re.sub(r'[^\n]', '', m.group(0)),
                   text, flags=re.S | re.M)
     seen = {}
+    contexts = {}
+    blocks = _variant_blocks(text, variants) if variants else []
     for m in _ID_DECL_RE.finditer(text):
         seen[m.group(1)] = seen.get(m.group(1), 0) + 1
+        if blocks:
+            line = text.count('\n', 0, m.start())
+            ctx = {}
+            for first, last, dim, option in blocks:
+                if first <= line <= last:
+                    ctx[dim] = option
+            contexts.setdefault(m.group(1), []).append(ctx)
     for anchor_id, n in seen.items():
         if n > 1:
+            # Repeats that each sit in a different option of one dimension are
+            # alternatives, only one of which a reader ever sees.
+            ctxs = contexts.get(anchor_id, [])
+            if any(all(d in c for c in ctxs)
+                   and len({c[d] for c in ctxs}) == len(ctxs)
+                   for d in {d for c in ctxs for d in c}):
+                continue
             _warn(f"id '{anchor_id}' is declared {n} times; only the first is "
                   f"anchored — the rest get no number and no cross-reference "
                   f"target, and the page carries a duplicate id")
+
+
+def _variant_blocks(text, variants):
+    """(first_line, last_line, dimension, option) for each fenced div that
+    carries a variant option class."""
+    from ..variants import variant_classes
+    classes = variant_classes(variants)
+    out = []
+    for first, last, attrs in _scan_fenced_divs(text.split('\n')):
+        for cls, (dim, option) in classes.items():
+            if _fence_has_class(attrs, cls):
+                out.append((first, last, dim, option))
+    return out
 
 
 def get_source_commit(path):
@@ -298,7 +328,7 @@ def _attr_hash(attr_text):
     return next((g for g in m.groups() if g), None)
 
 
-def extract_anchor_ids(markdown_content, with_hashes=False):
+def extract_anchor_ids(markdown_content, with_hashes=False, variants=None):
     """
     Extract all {#id} patterns from markdown content with context.
     Returns a list of anchor objects with id, type, level (for headings), and title.
@@ -360,7 +390,7 @@ def extract_anchor_ids(markdown_content, with_hashes=False):
 
     lines = markdown_content.split('\n')
     found_ids = set()
-    _warn_duplicate_ids(markdown_content)
+    _warn_duplicate_ids(markdown_content, variants)
 
     # Extract headings with IDs
     for line in lines:
@@ -368,6 +398,9 @@ def extract_anchor_ids(markdown_content, with_hashes=False):
         if heading_match:
             level = len(heading_match.group(1))  # Count # symbols
             title = heading_match.group(2).strip()
+            if variants:
+                from ..variants import default_option_text
+                title = default_option_text(title, variants)
             anchor_id = heading_match.group(3)
 
             if anchor_id not in found_ids:
@@ -865,7 +898,7 @@ def resolve_section_draft(declared, chapter_draft):
 
 
 def load_section(chapter_dir, section_slug, with_hashes=False, transform=None,
-                 section_file=None):
+                 section_file=None, variants=None):
     # section_file overrides the default <slug>.md filename so an edition can
     # read a forked overlay (<slug>.<edition>.md) while the slug — the stable
     # cross-ref/hash identity — stays the same across editions.
@@ -882,6 +915,15 @@ def load_section(chapter_dir, section_slug, with_hashes=False, transform=None,
 
     if transform is not None:
         content = transform(content)
+
+    if variants:
+        from ..variants import environment_with_variant_class, variant_classes
+        # The body starts after the front matter; report file-relative lines.
+        offset = raw.count('\n', 0, len(raw) - len(content))
+        bad = environment_with_variant_class(content, variant_classes(variants))
+        if bad:
+            line, message = bad[0]
+            raise ValueError(f"{section_path}:{line + offset}: {message}")
 
     # Extract solutions before processing content
     content_without_solutions, solutions_markdown = extract_exercise_solutions(content)
@@ -914,7 +956,7 @@ def load_section(chapter_dir, section_slug, with_hashes=False, transform=None,
 
     # Extract anchor IDs from the content (now without solutions)
     anchor_ids = extract_anchor_ids(content_without_solutions,
-                                    with_hashes=with_hashes)
+                                    with_hashes=with_hashes, variants=variants)
 
     # A labelled item inside a SOLUTION is a cross-reference target too, and the
     # solution bucket is the only place it survives — the html above has the
@@ -932,7 +974,8 @@ def load_section(chapter_dir, section_slug, with_hashes=False, transform=None,
     # moment something does.
     for exercise_id, solution_data in solutions_markdown.items():
         for anchor in extract_anchor_ids(solution_data['content'],
-                                         with_hashes=with_hashes):
+                                         with_hashes=with_hashes,
+                                         variants=variants):
             if anchor.get('type') == 'heading':
                 continue
             anchor['solution'] = exercise_id
@@ -995,6 +1038,17 @@ def load_section(chapter_dir, section_slug, with_hashes=False, transform=None,
     }
     if section_hash:
         result["hash"] = section_hash
+
+    # Dimensions this section has variant blocks for, so a reader's toggle can
+    # be offered only where it does something. Absent when none.
+    if variants:
+        from ..variants import html_dimensions
+        texts = [html]
+        for bucket in (solutions_html, problems_html):
+            texts.extend(v['content'] for v in bucket.values())
+        dims = html_dimensions(texts, variants)
+        if dims:
+            result["variants"] = dims
 
     # The section's own `draft:`, if it declared one. Left ABSENT when it did
     # not, so build_project can tell "inherit" from "explicitly published" —

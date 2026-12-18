@@ -79,6 +79,19 @@
       "type": "string",
       "enum": ["key", "full"]
     },
+    "variants": {
+      "description": "Reader-selectable variant dimensions the book declares (e.g. analysis language). Every option's content is in the artifact, marked with the class <dimension>-<option>. Absent when the book declares none.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["options", "default"],
+        "properties": {
+          "label": {"type": "string"},
+          "options": {"type": "object", "additionalProperties": {"type": "string"}},
+          "default": {"type": "string"}
+        }
+      }
+    },
     "edition": {
       "description": "Present on per-edition artifacts: the edition this artifact was built for (id, title, active version tracks, and whether it is the default/latest shown by the web switcher).",
       "type": "object",
@@ -189,6 +202,11 @@
                 },
                 "html": {
                   "type": "string"
+                },
+                "variants": {
+                  "description": "Variant dimensions this section has option blocks for. Absent when none.",
+                  "type": "array",
+                  "items": {"type": "string"}
                 },
                 "anchors": {
                   "type": "array",

@@ -105,3 +105,63 @@ def variant_classes(dimensions):
     """Map each option class name to its (dimension, option)."""
     return {d.option_class(o): (n, o)
             for n, d in dimensions.items() for o in d.options}
+
+
+# Classes whose filter.lua handler rebuilds the div with a fixed class list, so
+# an extra class on the same div is dropped without notice.
+ENVIRONMENT_CLASSES = ("infobox", "definition", "comment", "theorem", "lemma",
+                       "corollary", "proposition", "exercise", "example",
+                       "tabset", "subfigures", "subtables")
+
+
+def environment_with_variant_class(md_text, classes):
+    """Fenced divs that carry both an environment class and a variant class.
+
+    Returns ``[(line_number, message)]`` (1-based). The environment handlers
+    rebuild their div, so the variant class would vanish; the variant must sit
+    on its own div around the environment.
+    """
+    from .writers.artifact import _fence_has_class, _scan_fenced_divs
+
+    classes = list(classes)
+    lines = md_text.split("\n")
+    found = []
+    for open_index, _close, attrs in _scan_fenced_divs(lines):
+        env = next((e for e in ENVIRONMENT_CLASSES
+                    if _fence_has_class(attrs, e)), None)
+        var = next((c for c in classes if _fence_has_class(attrs, c)), None)
+        if env and var:
+            found.append((open_index + 1,
+                          f"put .{var} on its own div around the {env}"))
+    return found
+
+
+_SPAN = re.compile(r"\[([^\[\]]*)\]\{([^}]*)\}")
+_CLASS_ATTR = re.compile(r'class="([^"]*)"')
+
+
+def default_option_text(text, dimensions):
+    """Resolve variant spans in ``text`` to the default option's text."""
+    classes = variant_classes(dimensions)
+
+    def pick(m):
+        found = [classes[c] for c in re.findall(r"\.([\w-]+)", m.group(2))
+                 if c in classes]
+        if not found:
+            return m.group(0)
+        keep = all(dimensions[d].default == o for d, o in found)
+        return m.group(1) if keep else ""
+
+    return re.sub(r"\s+", " ", _SPAN.sub(pick, text)).strip()
+
+
+def html_dimensions(html_texts, dimensions):
+    """Sorted dimensions whose option classes occur in the HTML strings."""
+    classes = variant_classes(dimensions)
+    found = set()
+    for html in html_texts:
+        for attr in _CLASS_ATTR.findall(html):
+            for c in attr.split():
+                if c in classes:
+                    found.add(classes[c][0])
+    return sorted(found)

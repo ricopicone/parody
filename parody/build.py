@@ -471,6 +471,14 @@ def build_project(project_dir, output_path, convert_jupytext=True,
              "draft": e["draft"]}
             for e in project.editions]
 
+    # Reader-selectable variants (e.g. analysis language). The artifact keeps
+    # every option; the web renderer shows the reader's choice.
+    if project.variants:
+        output["variants"] = {
+            n: {"label": d.label, "options": dict(d.options),
+                "default": d.default}
+            for n, d in project.variants.items()}
+
     requested_code_files = set()
 
     for chapter in project.chapters:
@@ -505,7 +513,8 @@ def build_project(project_dir, output_path, convert_jupytext=True,
                 section_data = load_section(
                     chapter.directory, section_slug,
                     with_hashes=with_hashes, transform=transform,
-                    section_file=section_file)
+                    section_file=section_file,
+                    variants=project.variants)
                 # Resolve the section's own `draft:` against its chapter's.
                 # Unconditional, NOT under `if with_hashes` — that is how the
                 # appendix flag came to be silently dropped for every schema-1
