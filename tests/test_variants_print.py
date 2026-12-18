@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pypandoc
+import pytest
 
 from parody.cli import main
 from parody.publish import publish
@@ -82,10 +83,18 @@ def test_index_entry_in_dropped_block_absent():
                               drop="analysis-python")
 
 
-def test_same_figure_id_in_both_options_labelled_once():
-    out = latex(FIGS)
-    assert out.count("\\includegraphics") == 1
-    assert out.count("fig:x") <= 1
+def test_same_figure_id_in_both_options_labelled_once(tmp_path):
+    from parody.writers.latex import have_tool, section_to_latex
+
+    assert latex(FIGS).count("\\includegraphics") == 1
+    if not have_tool("pandoc-crossref"):
+        pytest.skip("pandoc-crossref not installed")
+    (tmp_path / "a.png").write_bytes(b"x")
+    md = tmp_path / "s.md"
+    md.write_text(FIGS)
+    with variant_env("analysis-python", "analysis-matlab"):
+        section_to_latex(md, tmp_path / "s.tex")
+    assert (tmp_path / "s.tex").read_text().count("{fig:x}") == 1
 
 
 def test_no_variants_env_keeps_everything():
@@ -94,9 +103,10 @@ def test_no_variants_env_keeps_everything():
 
 
 def test_extra_classes_survive_unwrap_rules():
-    md = "::: {.analysis-python .keep-me}\nPYBODY\n:::\n"
+    md = "::: {.analysis-python .solutions-only}\nPYBODY\n:::\n"
     out = latex(md)
     assert "PYBODY" in out and "analysis-python" not in out
+    assert "\\ifdefined\\issolution" in out
 
 
 # --- build_pdf / print_env / CLI / publish ---------------------------------
@@ -211,3 +221,37 @@ def test_sidecar_records_variants(tmp_path, monkeypatch):
     assert json.loads(side.read_text())["variants"] == {"analysis": "python"}
     side = write_sidecar(pdf, {})
     assert "variants" not in json.loads(side.read_text())
+
+
+def test_publish_non_default_variant_leaves_default_artifact(tmp_path, monkeypatch):
+    book = _book(tmp_path / "v-test")
+    calls = _fake_pdf(monkeypatch)
+    out = tmp_path / "out"
+    publish(book, out, convert_jupytext=False, pdf_only=False)
+    artifact = out / "v-test.json"
+    before = artifact.read_bytes()
+    written = publish(book, out, convert_jupytext=False,
+                      variants={"analysis": "python"})
+    assert artifact.read_bytes() == before
+    assert [p.name for p in written] == ["v-test.analysis-python.pdf"]
+    publish(book, out, convert_jupytext=False, skip_pdf=True,
+            variants={"analysis": "python"})
+    assert artifact.read_bytes() == before
+    assert len(calls) == 2
+
+
+def test_build_pdf_default_output_name_has_variant_suffix(tmp_path, monkeypatch):
+    from parody.writers import latex as L
+
+    book = _book(tmp_path / "v-test")
+    made = tmp_path / "made.pdf"
+    made.write_bytes(b"%PDF-1.7\n")
+    monkeypatch.setattr(L, "run_latexmk", lambda *a, **k: made)
+    monkeypatch.setattr(L, "_report_log_problems", lambda *a, **k: None)
+    assert L.build_pdf(book, pagemap=False).name == "v-test.pdf"
+    assert L.build_pdf(book, pagemap=False,
+                       variants={"analysis": "python"}).name == \
+        "v-test.analysis-python.pdf"
+    assert L.build_pdf(book, pagemap=False, solutions=True,
+                       variants={"analysis": "python"}).name == \
+        "v-test-solutions.analysis-python.pdf"

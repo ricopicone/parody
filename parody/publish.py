@@ -10,8 +10,7 @@ from pathlib import Path
 
 from .build import build_project
 from .config import load_project
-from .variants import select_variants
-from .writers.latex import build_pdf
+from .writers.latex import build_pdf, variant_suffix
 from .writers.pagemap import sidecar_path
 
 
@@ -35,10 +34,14 @@ def publish(project_dir, output_dir, convert_jupytext=True, media_root=None,
 
     # Each non-default choice names the PDF (and its build dir): the default
     # print keeps its plain name, so a book without variants is unchanged.
-    chosen = select_variants(project.variants,
-                             [f"{n}={o}" for n, o in (variants or {}).items()])
-    vsuffix = "".join(f".{n}-{o}" for n, o in chosen.items()
-                      if o != project.variants[n].default)
+    vsuffix = variant_suffix(project, variants)
+
+    if vsuffix and not pdf_only:
+        # The web artifact always comes from the default print's page map; a
+        # non-default print must not replace it.
+        print(f"note: non-default variant print ({vsuffix.lstrip('.')}): "
+              "writing PDFs only; the web artifact comes from the default print")
+        pdf_only = True
 
     editions = project.editions or [None]
     written = []

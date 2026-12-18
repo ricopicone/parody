@@ -647,6 +647,15 @@ def _chosen_variants(project, variants):
                            [f"{n}={o}" for n, o in (variants or {}).items()])
 
 
+def variant_suffix(project, variants=None):
+    """".<dim>-<option>" for each non-default choice ("" for the defaults)."""
+    from ..variants import select_variants
+    chosen = select_variants(project.variants,
+                             [f"{n}={o}" for n, o in (variants or {}).items()])
+    return "".join(f".{n}-{o}" for n, o in chosen.items()
+                   if o != project.variants[n].default)
+
+
 def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
               profile_dir=None, keep_build=False, build_dir=None,
               cloze_mode=None, pagemap=True, edition=None,
@@ -964,6 +973,7 @@ def build_pdf(project_dir, output_pdf=None, solutions=False, section=None,
         return None
     if output_pdf is None:
         suffix = "-solutions" if solutions else ""
+        suffix += variant_suffix(project, variants)
         output_pdf = project_dir / f"{project.slug}{suffix}.pdf"
     output_pdf = Path(output_pdf)
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
