@@ -63,6 +63,10 @@ off the page.
   and the MIT print class supplies one. A body token is correct under either.
   Starring changes the mark and nothing else — same environment, same counter,
   same number as an unstarred neighbour.
+- `\parodybadge{text}` — the label of a problem with a `badge="…"` attribute
+  (`::: {.exercise badge="Hardware required"}`), also the first thing in the
+  body. Optional: print.lua emits a `\providecommand` for it before the
+  problem, so a profile defines it only to change how it looks.
 
 ## Build flags (set via `\def` before the class options take effect)
 

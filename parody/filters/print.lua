@@ -976,8 +976,18 @@ local function exerciser(el)
   -- and a body token is correct under either. \parodystarmark is
   -- \providecommand'd by every profile (PROFILE-CONTRACT.md).
   local star = el.classes:includes('starred') and '\\parodystarmark{}' or ''
-  local out = '\\begin{' .. env .. '}[ID=' .. hash .. ',hash=' .. hash .. ']\n'
-    .. labels .. '\n' .. star .. content .. '\n\\end{' .. env .. '}'
+  -- badge="Hardware required": a short label, set in the body for the same
+  -- reason. Defined here and not only in the profiles, because a book may keep
+  -- its own copy of a profile from before this macro; \providecommand leaves a
+  -- house style's definition alone.
+  local badge, badge_def = el.attr.attributes['badge'] or '', ''
+  if badge ~= '' then
+    badge_def = '\\providecommand{\\parodybadge}[1]{\\textsf{\\small[#1]}\\enspace}\n'
+    badge = '\\parodybadge{' .. pandoc.write(
+      pandoc.Pandoc({ pandoc.Plain({ pandoc.Str(badge) }) }), 'latex'):gsub('%s+$', '') .. '}'
+  end
+  local out = badge_def .. '\\begin{' .. env .. '}[ID=' .. hash .. ',hash=' .. hash .. ']\n'
+    .. labels .. '\n' .. star .. badge .. content .. '\n\\end{' .. env .. '}'
   for _, sol in ipairs(solutions) do
     out = out .. '\n\\begin{' .. sol_env .. '}\n'
       .. delimiter_dollar(walk_to_latex(sol)) .. '\n\\end{' .. sol_env .. '}'

@@ -575,6 +575,13 @@ local function exercise(el)
       classes[#classes + 1] = "starred"
       kv[#kv + 1] = {"data-starred", "1"}
     end
+    -- badge="Hardware required" is a short label the book puts on a problem. A
+    -- modifier, as .starred is: it changes no numbering, and the words are the
+    -- book's. The renderer draws it at the end of the problem's heading.
+    local badge = el.attr.attributes['badge']
+    if badge and badge ~= "" then
+      kv[#kv + 1] = {"data-badge", badge}
+    end
     return pandoc.Div({
       pandoc.Div({
         pandoc.Header(3, title, { class = "text-lg font-semibold text-green-900" })

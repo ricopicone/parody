@@ -50,6 +50,8 @@ table { border-collapse: collapse; }
 th, td { border: 1px solid #ccc; padding: .3rem .6rem; }
 div.exercise { border-left: 3px solid #7a6ff0; padding: .2rem 1rem; margin: 1.5rem 0;
                background: #f8f7ff; }
+div.exercise[data-badge] h3::after { content: " [" attr(data-badge) "]"; font-size: .75em;
+               font-weight: normal; }
 details.solution { border: 1px solid #d8d4f8; padding: .5rem 1rem; margin: 1rem 0; }
 details.solution > summary { cursor: pointer; font-family: system-ui, sans-serif;
                              font-weight: 600; }
