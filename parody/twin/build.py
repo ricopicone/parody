@@ -17,6 +17,7 @@ import math
 import os
 import re
 import shutil
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -480,6 +481,54 @@ def _page_tex(page, inputs, scale, chapmark, secmark, chapter_title, chapter_lab
             f"{{{chapmark}}}{{{secmark}}}{opt}\n" + "\n".join(inputs) + "\n\\end{twinpage}\n")
 
 
+def peak_child_memory():
+    """Bytes the largest process run so far needed (a lualatex, once a twin has
+    been typeset), or None where the system keeps no such count."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    # kilobytes, but bytes on macOS
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
+def available_memory(meminfo=Path("/proc/meminfo"), cgroup=Path("/sys/fs/cgroup")):
+    """Bytes new processes can have: what Linux says is available, less when
+    the container has a tighter limit of its own. Where there is no such word
+    (macOS) the machine's whole memory stands in; None when even that is
+    unknown."""
+    available = None
+    try:
+        found = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo.read_text(), re.M)
+        available = int(found.group(1)) * 1024 if found else None
+    except OSError:
+        pass
+    try:
+        limit = (cgroup / "memory.max").read_text().strip()
+        if limit != "max":
+            room = int(limit) - int((cgroup / "memory.current").read_text())
+            available = room if available is None else min(available, room)
+    except (OSError, ValueError):
+        pass
+    if available is None:
+        try:
+            available = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, OSError, ValueError):
+            pass
+    return available
+
+
+def room_for_two(peak, available):
+    """Whether two typesettings can run at once: each needs what the one
+    before needed (``peak``), and a quarter to spare. A lualatex killed for
+    want of memory costs the twin, so no room is assumed where either number
+    is unknown."""
+    if not peak or available is None:
+        return False
+    return 2 * peak * 1.25 <= available
+
+
 def build_twin(project_dir, language, chapters=None, published_pdf=None, out=None, build_dir=None,
                key=False):
     """Build the twin PDF; returns ``(pdf path, TwinReport)``.
@@ -488,7 +537,8 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
     same pages with the blanks filled in, at ``report.key_pdf`` when it built
     cleanly page for page, else None with ``report.key_problems`` saying why.
     It is typeset while the twin's final run is, each in a directory of its
-    own: a second lualatex at once, and its memory.
+    own, on a machine with the memory for two lualatex at once
+    (``room_for_two``); after it otherwise.
     """
     if language not in TWIN_LANGUAGES:
         raise ValueError(f"no twin typesetting for {language!r} (known: {', '.join(TWIN_LANGUAGES)})")
@@ -647,6 +697,8 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
     # either is typeset (the conversion sets the process's environment, which
     # a latexmk started meanwhile would inherit half-set), and the two are
     # then typeset side by side: one latexmk less in the time a twin takes.
+    # That is two lualatex at once (6.2 GiB for the robotics book in Chinese,
+    # 3.4 for one), so only where there is room: else one after the other.
     key_dir = None
     if key and cloze_mode != "blank":
         report.key_problems.append(
@@ -668,9 +720,19 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
                 write_main(key_dir, compose(key_dir, "key"), report.base_scale,
                            head=preamble.replace(flag, "\\def\\clozemode{key}"))
 
-    with ThreadPoolExecutor(max_workers=2) as typesetting:
-        key_run = typesetting.submit(fits, key_dir) if key_dir else None
+    peak, available = peak_child_memory(), available_memory()
+    together = bool(key_dir) and room_for_two(peak, available)
+    if key_dir:
+        gib = lambda n: "unknown" if n is None else f"{n / 2**30:.1f} GiB"  # noqa: E731
+        print(f"  key twin typeset {'beside' if together else 'after'} the twin "
+              f"(one typesetting took {gib(peak)}; {gib(available)} available)")
+    with ThreadPoolExecutor(max_workers=2 if together else 1) as typesetting:
+        # the pool's one worker, when there is no room, starts the key only
+        # once this thread has typeset the twin
+        key_run = typesetting.submit(fits, key_dir) if together else None
         final = fits(twin_dir)
+        if key_dir and not together:
+            key_run = typesetting.submit(fits, key_dir)
     report.squeezed = [(p, s) for p, s in final if s < report.base_scale - 1e-9]
     log = (twin_dir / "main.log").read_text(encoding="utf-8", errors="replace")
     marked_log = build_dir / "marked" / "main.log"

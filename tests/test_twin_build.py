@@ -6,8 +6,8 @@ import pytest
 
 from parody.translate.chunks import chunk_hash, split_chunks, split_frontmatter
 from parody.translate.store import TranslationFile, translation_path
-from parody.twin.build import (TwinReport, _page_tex, _read, base_scale, build_twin,
-                               english_labels, log_errors,
+from parody.twin.build import (TwinReport, _page_tex, _read, available_memory, base_scale,
+                               build_twin, english_labels, log_errors, room_for_two,
                                mark_errors, pdf_pages, reference_problems,
                                parse_twinfit, restore_code, section_ranges, twin_errors,
                                write_twin_sidecar)
@@ -311,11 +311,80 @@ def test_the_key_twin_is_set_while_the_twin_s_final_run_is(tmp_path, monkeypatch
             runs.append((Path(into).name, start, time.monotonic()))
 
     monkeypatch.setattr(B, "run_latexmk", timed)
+    monkeypatch.setattr(B, "available_memory", lambda: 1 << 40)
     _, report = build_twin(book, "de", out=tmp_path / "twin.pdf", key=True)
     assert report.key_problems == [] and report.key_moved == [] and report.key_pdf
     final = [run for run in runs if run[0] == "twin-de"][-1]
     (key_run,) = [run for run in runs if run[0] == "twin-de-key"]
     assert key_run[1] < final[2] and final[1] < key_run[2], (final, key_run)
+
+
+@needs_tex
+def test_the_key_twin_waits_its_turn_on_a_machine_without_room_for_two(tmp_path, monkeypatch):
+    """Two lualatex at once need twice the memory (6.2 GiB for the robotics
+    book in Chinese, measured): where that is not free the key is set after
+    the twin, as before, instead of being killed half way."""
+    import time
+    from parody.twin import build as B
+    book = _write_cloze_book(tmp_path)
+    runs = []
+    real = B.run_latexmk
+
+    def timed(project, project_dir, into):
+        start = time.monotonic()
+        try:
+            return real(project, project_dir, into)
+        finally:
+            runs.append((Path(into).name, start, time.monotonic()))
+
+    monkeypatch.setattr(B, "run_latexmk", timed)
+    monkeypatch.setattr(B, "available_memory", lambda: 1 << 20)
+    _, report = build_twin(book, "de", out=tmp_path / "twin.pdf", key=True)
+    assert report.key_problems == [] and report.key_moved == [] and report.key_pdf
+    final = [run for run in runs if run[0] == "twin-de"][-1]
+    (key_run,) = [run for run in runs if run[0] == "twin-de-key"]
+    assert final[2] <= key_run[1], (final, key_run)
+
+
+GIB = 1 << 30
+
+
+def test_two_typesettings_at_once_need_room_for_both():
+    # the robotics book in Chinese: 3.4 GiB for one lualatex, measured
+    assert room_for_two(peak=int(3.4 * GIB), available=16 * GIB)
+    assert not room_for_two(peak=int(3.4 * GIB), available=7 * GIB)
+    # German: under 1 GiB
+    assert room_for_two(peak=GIB, available=7 * GIB)
+    # and some to spare: twice the one is not enough
+    assert not room_for_two(peak=3 * GIB, available=6 * GIB)
+
+
+def test_no_room_is_assumed_where_the_machine_does_not_say():
+    assert not room_for_two(peak=None, available=16 * GIB)
+    assert not room_for_two(peak=GIB, available=None)
+
+
+def test_available_memory_is_what_linux_says_is_free(tmp_path):
+    (tmp_path / "meminfo").write_text(
+        "MemTotal:        8124232 kB\nMemFree:          401234 kB\nMemAvailable:    6291456 kB\n")
+    assert available_memory(tmp_path / "meminfo", tmp_path / "cgroup") == 6 * GIB
+
+
+def test_a_container_s_own_limit_counts_when_it_is_the_tighter(tmp_path):
+    (tmp_path / "meminfo").write_text("MemAvailable:    6291456 kB\n")
+    cgroup = tmp_path / "cgroup"
+    cgroup.mkdir()
+    (cgroup / "memory.max").write_text(f"{4 * GIB}\n")
+    (cgroup / "memory.current").write_text(f"{GIB}\n")
+    assert available_memory(tmp_path / "meminfo", cgroup) == 3 * GIB
+    (cgroup / "memory.max").write_text("max\n")
+    assert available_memory(tmp_path / "meminfo", cgroup) == 6 * GIB
+
+
+def test_without_linux_s_word_the_machine_s_whole_memory_stands_in(tmp_path):
+    import os
+    whole = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    assert available_memory(tmp_path / "absent", tmp_path / "absent") == whole
 
 
 @needs_tex
