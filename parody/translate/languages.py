@@ -6,6 +6,11 @@ A book opts in with a ``translations:`` key in parody.yaml::
       languages: [zh, ko, de, fr, es]
       engine: claude-code        # or anthropic-api
       model: claude-opus-5-5
+      review: [ko]               # read by someone before it is published
+
+A language under ``review:`` is translated only when it is named (``parody
+translate --lang ko``): a run over the book, and its ``--status``, leave it
+alone. Every other language is the book's to translate whenever it is behind.
 
 The prompt names are what the translator is told, so they carry the variety
 too: "Chinese" alone would leave Simplified vs Traditional to chance.
@@ -31,6 +36,12 @@ class TranslationConfig:
     languages: tuple
     engine: str = DEFAULT_ENGINE
     model: str = DEFAULT_MODEL
+    review: tuple = ()
+
+    @property
+    def unreviewed(self):
+        """The languages a run translates without being told which."""
+        return tuple(c for c in self.languages if c not in self.review)
 
 
 def normalize_translations(raw):
@@ -54,6 +65,14 @@ def normalize_translations(raw):
             raise ProjectLayoutError(
                 f"unknown translation language {code!r} "
                 f"(known: {', '.join(LANGUAGES)})")
+    review = raw.get("review") or []
+    if isinstance(review, str):
+        review = [review]
+    for code in review:
+        if code not in languages:
+            raise ProjectLayoutError(
+                f"translations: review names {code!r}, which is not one of the "
+                f"book's languages ({', '.join(map(str, languages))})")
     engine = raw.get("engine") or DEFAULT_ENGINE
     if engine not in ENGINES:
         raise ProjectLayoutError(
@@ -62,4 +81,5 @@ def normalize_translations(raw):
         languages=tuple(str(c) for c in languages),
         engine=engine,
         model=str(raw.get("model") or DEFAULT_MODEL),
+        review=tuple(str(c) for c in review),
     )

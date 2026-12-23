@@ -54,6 +54,7 @@ translations:
   languages: [zh, ko, de, fr, es]   # Simplified Chinese, Korean, German, French, Spanish
   engine: claude-code               # default; or anthropic-api (pip install 'parody[translate-api]')
   model: claude-opus-5-5            # default
+  review: [ko]                      # optional: read by someone before it is published
 ```
 
 `parody translate` translates every published section (drafts never) into
@@ -71,6 +72,13 @@ file and re-run.
 Key terms (`[…]{.keyword}`) get the English term attached (`en="…"`). Each
 language keeps a glossary at `translations/<lang>/glossary.yaml`, which every
 later translation follows. You can edit it by hand.
+
+`review:` is the book's choice, per language, of who decides when a
+translation is ready. A language listed there is translated only when it is
+named (`parody translate --lang ko`), so that someone reads it before it is
+committed; a run over the book and its `--status` leave it alone, and say so.
+Every other language is translated whenever it is behind, which is what a
+release script can do without asking.
 
 The `claude-code` engine runs Claude Code headless (`claude -p`) on your own
 Claude login, so it uses your subscription's limits, not API billing. In `-p`

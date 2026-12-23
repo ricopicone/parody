@@ -305,6 +305,40 @@ def test_status_reports_without_an_engine(tmp_path):
     assert got["two"].state == "missing" and got["two"].todo == 2
 
 
+def _book_with_korean_under_review(tmp_path):
+    book = _book(tmp_path)
+    config = book / "parody.yaml"
+    config.write_text(config.read_text().replace(
+        "  languages: [de]\n", "  languages: [de, ko]\n  review: [ko]\n"))
+    return book
+
+
+def test_a_language_under_review_is_translated_only_when_named(tmp_path):
+    """`parody translate .` leaves it alone: its translations are read by
+    someone before they are published, a chapter at a time (task #1135)."""
+    book = _book_with_korean_under_review(tmp_path)
+    statuses = _run(book, FakeEngine())
+    assert {s.language for s in statuses} == {"de"}
+    assert not (book / "translations" / "ko").exists()
+    named = _run(book, FakeEngine(), languages=["ko"], sections=["ch/two"])
+    assert [(s.language, s.section, s.state) for s in named] == [("ko", "two", "translated")]
+    assert translation_path(book, "ko", "ch", "two").exists()
+
+
+def test_status_is_of_what_a_run_would_translate(tmp_path):
+    book = _book_with_korean_under_review(tmp_path)
+    project = load_project(book)
+    assert {s.language for s in project_status(project)} == {"de"}
+    assert {s.language for s in project_status(project, languages=["ko"])} == {"ko"}
+
+
+def test_a_book_with_every_language_under_review_has_nothing_to_run(tmp_path):
+    book = _book(tmp_path, extra_yaml="  review: [de]\n")
+    engine = FakeEngine()
+    assert _run(book, engine) == [] and engine.calls == []
+    assert project_status(load_project(book)) == []
+
+
 def test_book_without_translations_key_is_refused(tmp_path):
     book = _book(tmp_path)
     (book / "parody.yaml").write_text("title: T\nslug: t\nchapters: []\n")
@@ -334,6 +368,22 @@ def test_cli_status_needs_no_engine(tmp_path, monkeypatch, capsys):
     assert main(["translate", str(book), "--status"]) == 0
     out = capsys.readouterr().out
     assert "de" in out and "missing" in out and "ch/one" in out
+
+
+def test_cli_says_which_languages_it_left_for_review(tmp_path, monkeypatch, capsys):
+    """A status with no word about Korean would read as "Korean is current"."""
+    import parody.translate.engines as engines
+    monkeypatch.setattr(engines, "make_engine", _no_engine)
+    book = _book_with_korean_under_review(tmp_path)
+    assert main(["translate", str(book), "--status"]) == 0
+    out = capsys.readouterr().out
+    assert "de ch/one: missing" in out and "ko ch/one" not in out
+    assert "under review, not included: ko (--lang ko)" in out
+    # the line is not one a release script or hook reads as a section behind
+    assert not re.search(r"^ko.*: (missing|stale)", out, re.M)
+    assert main(["translate", str(book), "--status", "--lang", "ko"]) == 0
+    out = capsys.readouterr().out
+    assert "ko ch/one: missing" in out and "under review" not in out
 
 
 def test_cli_without_key_errors(tmp_path, capsys):

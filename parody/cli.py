@@ -171,13 +171,14 @@ def cmd_translate(args):
         return 1
     try:
         project = load_project(args.project_dir)
+        left = project.translations.review if project.translations and not languages else ()
         if args.status:
             statuses = project_status(project, languages=languages, sections=args.section)
             for st in statuses:
                 if st.state != "current":
                     detail = f" ({st.todo} of {st.total} chunks)" if st.todo else ""
                     print(f"{st.language} {st.chapter}/{st.section}: {st.state}{detail}")
-            _translate_summary(statuses)
+            _translate_summary(statuses, left)
             return 0
         if project.translations is None:
             raise ProjectLayoutError("parody.yaml has no translations: key")
@@ -187,15 +188,18 @@ def cmd_translate(args):
     except ProjectLayoutError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    _translate_summary(statuses)
+    _translate_summary(statuses, left)
     return 1 if any(st.state in ("partial", "failed", "stopped") for st in statuses) else 0
 
 
-def _translate_summary(statuses):
+def _translate_summary(statuses, left=()):
     from collections import Counter
 
     counts = Counter(st.state for st in statuses)
     print("translations: " + ", ".join(f"{n} {state}" for state, n in sorted(counts.items())))
+    if left:
+        # said, so that silence about a language is not read as "current"
+        print(f"under review, not included: {', '.join(left)} (--lang {','.join(left)})")
 
 
 def cmd_twin(args):
@@ -571,7 +575,8 @@ def main(argv=None):
         help="translate published sections into the book's translations: "
              "languages, writing translations/<lang>/<chapter>/<section>.md")
     p_tr.add_argument("project_dir", nargs="?", default=".", help="project directory")
-    p_tr.add_argument("--lang", help="comma-separated languages (default: all configured)")
+    p_tr.add_argument("--lang", help="comma-separated languages (default: all configured "
+                                     "but those under translations: review:)")
     p_tr.add_argument("--section", action="append", metavar="CH/SEC",
                       help="only this section (repeatable)")
     p_tr.add_argument("--status", action="store_true",
