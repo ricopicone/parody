@@ -386,6 +386,14 @@ def test_cli_says_which_languages_it_left_for_review(tmp_path, monkeypatch, caps
     assert "ko ch/one: missing" in out and "under review" not in out
 
 
+def test_cli_says_so_when_every_language_is_under_review(tmp_path, capsys):
+    book = _book(tmp_path, extra_yaml="  review: [de]\n")
+    assert main(["translate", str(book), "--status"]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines() == ["translations: none to run",
+                                "under review, not included: de (--lang de)"]
+
+
 def test_cli_without_key_errors(tmp_path, capsys):
     (tmp_path / "parody.yaml").write_text("title: T\nslug: t\nchapters: []\n")
     assert main(["translate", str(tmp_path)]) == 1
