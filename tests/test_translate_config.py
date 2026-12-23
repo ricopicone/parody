@@ -32,6 +32,25 @@ def test_empty_languages_is_rejected():
         normalize_translations({"languages": []})
 
 
+def test_no_language_is_under_review_unless_the_book_says_so():
+    cfg = normalize_translations({"languages": ["zh", "de"]})
+    assert cfg.review == () and cfg.unreviewed == ("zh", "de")
+
+
+def test_a_language_under_review_is_set_apart_from_the_rest():
+    """Per book and per language: someone reads `ko` before it is published,
+    `zh` is published as translated (task #1135)."""
+    cfg = normalize_translations({"languages": ["zh", "ko", "de"], "review": ["ko"]})
+    assert cfg.languages == ("zh", "ko", "de")
+    assert cfg.review == ("ko",) and cfg.unreviewed == ("zh", "de")
+    assert normalize_translations({"languages": ["ko"], "review": "ko"}).review == ("ko",)
+
+
+def test_a_language_under_review_is_one_the_book_is_translated_into():
+    with pytest.raises(ProjectLayoutError, match="review.*'de'.*languages"):
+        normalize_translations({"languages": ["zh"], "review": ["de"]})
+
+
 def test_prompt_names():
     assert LANGUAGES["zh"] == "Simplified Chinese (Mandarin, as written in mainland China)"
     assert LANGUAGES["es"] == "Spanish (neutral international Spanish)"

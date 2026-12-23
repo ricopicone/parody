@@ -371,10 +371,13 @@ def _require_translations(project):
 
 
 def project_status(project, languages=None, sections=None):
-    """Where every section's translation stands, without translating anything."""
+    """Where every section's translation stands, without translating anything.
+
+    With no ``languages``, in those a run would translate: not the ones under
+    ``review:``, which are asked about by name."""
     _require_translations(project)
     out = []
-    for lang in (languages or project.translations.languages):
+    for lang in (languages or project.translations.unreviewed):
         out += [_status_of(project, chapter, slug, lang)[0]
                 for chapter, slug in _sections(project, sections)]
         if not sections:
@@ -384,9 +387,13 @@ def project_status(project, languages=None, sections=None):
 
 def translate_project(project, engine, languages=None, sections=None, jobs=1,
                       retries=2, today=None, log=print):
-    """Translate every eligible section that needs it; one status per section."""
+    """Translate every eligible section that needs it; one status per section.
+
+    With no ``languages``, into every language of the book that is not under
+    ``review:``: those are translated when someone names them, to be read
+    before they are published."""
     _require_translations(project)
-    languages = list(languages or project.translations.languages)
+    languages = list(languages or project.translations.unreviewed)
     work = list(_sections(project, sections))
     stop = threading.Event()
 
