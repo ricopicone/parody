@@ -293,6 +293,32 @@ def test_the_key_twin_is_the_twin_with_its_blanks_filled(tmp_path):
 
 
 @needs_tex
+def test_the_key_twin_is_set_while_the_twin_s_final_run_is(tmp_path, monkeypatch):
+    """Nothing in the key waits for the twin's last latexmk (its scale and the
+    English's labels are the first run's), so the two are typeset side by
+    side instead of one after the other (task #1135)."""
+    import time
+    from parody.twin import build as B
+    book = _write_cloze_book(tmp_path)
+    runs = []
+    real = B.run_latexmk
+
+    def timed(project, project_dir, into):
+        start = time.monotonic()
+        try:
+            return real(project, project_dir, into)
+        finally:
+            runs.append((Path(into).name, start, time.monotonic()))
+
+    monkeypatch.setattr(B, "run_latexmk", timed)
+    _, report = build_twin(book, "de", out=tmp_path / "twin.pdf", key=True)
+    assert report.key_problems == [] and report.key_moved == [] and report.key_pdf
+    final = [run for run in runs if run[0] == "twin-de"][-1]
+    (key_run,) = [run for run in runs if run[0] == "twin-de-key"]
+    assert key_run[1] < final[2] and final[1] < key_run[2], (final, key_run)
+
+
+@needs_tex
 def test_no_key_twin_for_a_book_without_blanks(tmp_path):
     book = _write_tiny_book(tmp_path)
     (book / "parody.yaml").write_text(YAML + "cloze:\n  default: full\n")

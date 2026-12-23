@@ -17,6 +17,7 @@ import math
 import os
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -486,6 +487,8 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
     With ``key``, also the key twin beside it (``<out stem>-key.pdf``): the
     same pages with the blanks filled in, at ``report.key_pdf`` when it built
     cleanly page for page, else None with ``report.key_problems`` saying why.
+    It is typeset while the twin's final run is, each in a directory of its
+    own: a second lualatex at once, and its memory.
     """
     if language not in TWIN_LANGUAGES:
         raise ValueError(f"no twin typesetting for {language!r} (known: {', '.join(TWIN_LANGUAGES)})")
@@ -633,7 +636,41 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
         _read(build_dir / "marked" / "main.aux"), _read(twin_dir / "main.aux")), encoding="utf-8")
     report.base_scale = base_scale(needed)
     write_main(twin_dir, composed, report.base_scale)
-    final = fits(twin_dir)
+
+    # The key twin: the same pages, converted and set again in key mode at
+    # the blank twin's scale. Key takes exactly the room blank does (the
+    # profiles' contract), so each page fits as its blank one did and a
+    # reader's ink on the blank twin lies on the key just as well.
+    #
+    # Nothing in it waits for the twin's final run: its scale and the
+    # English's labels are the first run's. So it is converted here, before
+    # either is typeset (the conversion sets the process's environment, which
+    # a latexmk started meanwhile would inherit half-set), and the two are
+    # then typeset side by side: one latexmk less in the time a twin takes.
+    key_dir = None
+    if key and cloze_mode != "blank":
+        report.key_problems.append(
+            f"the book's clozes print {cloze_mode!r}, not blank: there is no key to build")
+    elif key:
+        flag = "\\def\\clozemode{blank}"
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            pass  # the twin's pages cannot be counted, so no key is checked against them
+        else:
+            if preamble.count(flag) != 1:
+                report.key_problems.append(f"the preamble does not set {flag} once")
+            else:
+                key_dir = build_dir / f"twin-{language}-key"
+                (key_dir / "pages").mkdir(parents=True, exist_ok=True)
+                _copy_support(build_dir / "marked", key_dir)
+                shutil.copy2(labels, key_dir / "english-labels.tex")
+                write_main(key_dir, compose(key_dir, "key"), report.base_scale,
+                           head=preamble.replace(flag, "\\def\\clozemode{key}"))
+
+    with ThreadPoolExecutor(max_workers=2) as typesetting:
+        key_run = typesetting.submit(fits, key_dir) if key_dir else None
+        final = fits(twin_dir)
     report.squeezed = [(p, s) for p, s in final if s < report.base_scale - 1e-9]
     log = (twin_dir / "main.log").read_text(encoding="utf-8", errors="replace")
     marked_log = build_dir / "marked" / "main.log"
@@ -662,26 +699,8 @@ def build_twin(project_dir, language, chapters=None, published_pdf=None, out=Non
     else:
         report.shipped_pages = shipped
 
-    if key:
-        if cloze_mode != "blank":
-            report.key_problems.append(
-                f"the book's clozes print {cloze_mode!r}, not blank: there is no key to build")
-            return out, report
-        # The key twin: the same pages, converted and set again in key mode at
-        # the blank twin's scale. Key takes exactly the room blank does (the
-        # profiles' contract), so each page fits as its blank one did and a
-        # reader's ink on the blank twin lies on the key just as well.
-        key_dir = build_dir / f"twin-{language}-key"
-        (key_dir / "pages").mkdir(parents=True, exist_ok=True)
-        _copy_support(build_dir / "marked", key_dir)
-        shutil.copy2(labels, key_dir / "english-labels.tex")
-        flag = "\\def\\clozemode{blank}"
-        if preamble.count(flag) != 1:
-            report.key_problems.append(f"the preamble does not set {flag} once")
-            return out, report
-        write_main(key_dir, compose(key_dir, "key"), report.base_scale,
-                   head=preamble.replace(flag, "\\def\\clozemode{key}"))
-        key_final = fits(key_dir)
+    if key_run:
+        key_final = key_run.result()
         key_log = (key_dir / "main.log").read_text(encoding="utf-8", errors="replace")
         report.key_problems += [f"TeX: {e}" for e in twin_errors(key_log, marked_log)[0]]
         report.key_moved = [p for (p, s), (_, t) in zip(final, key_final) if abs(s - t) > 1e-9]
