@@ -196,7 +196,8 @@ def _translate_summary(statuses, left=()):
     from collections import Counter
 
     counts = Counter(st.state for st in statuses)
-    print("translations: " + ", ".join(f"{n} {state}" for state, n in sorted(counts.items())))
+    print("translations: " + (", ".join(f"{n} {state}" for state, n in sorted(counts.items()))
+                              or "none to run"))
     if left:
         # said, so that silence about a language is not read as "current"
         print(f"under review, not included: {', '.join(left)} (--lang {','.join(left)})")
